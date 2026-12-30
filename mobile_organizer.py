@@ -277,6 +277,7 @@ LOCALIZATION = {
 config = {"lang": "ru", "server_ip": "192.168.1.100", "cmd_prefix": "\\", "device_id": "", "rolling_token": ""}
 SEARCH_TELEPORT_CACHE = {}
 UNDO_STACK = []
+CURRENT_INDEX_MAP = {}
 def t(key):
     return LOCALIZATION[config["lang"]].get(key, key)
 
@@ -729,9 +730,12 @@ def update_deadline_importance(node):
             update_deadline_importance(item)
 
 def display_content(current_folder_content):
-    print("\n" + "="*42)
+    CURRENT_INDEX_MAP.clear()
+    print("\n" + "="*50)
     if not current_folder_content:
-        print(t("empty_folder")); print("="*42); return
+        print(t("empty_folder"))
+        print("="*50)
+        return
 
     folders, in_progress_tasks, other_tasks, notes = {}, {}, {}, {}
     for name, item in current_folder_content.items():
@@ -742,121 +746,191 @@ def display_content(current_folder_content):
             if item.get("status") == "в процессе": in_progress_tasks[name] = item
             else: other_tasks[name] = item
 
+    idx = 1
     if folders:
         print(t("folders_title"))
         for name, folder_data in folders.items():
-            print(f" 📂 {name} ({count_files(folder_data)}) - {count_files(folder_data, True)}")
+            CURRENT_INDEX_MAP[str(idx)] = name
+            print(f" [{idx}] 📂 {name} ({count_files(folder_data)}) - {count_files(folder_data, True)}")
+            idx += 1
 
     if notes:
         if folders: print()
         print(t("notes_title"))
         for name, note_data in notes.items():
-            print(f" {'🔐 ' if note_data.get('encrypted') else '📝 '}{name}")
+            CURRENT_INDEX_MAP[str(idx)] = name
+            n_icon = "🔐 " if note_data.get("encrypted") else "📝 "
+            print(f" [{idx}] {n_icon}{name}")
+            idx += 1
 
     if in_progress_tasks:
         if folders or notes: print()
         print(t("tasks_in_progress"))
         for name, td in sorted(in_progress_tasks.items(), key=lambda x: x[1]["importance"], reverse=True):
-            desc = f" | {td['description']}" if td.get('description') else ""
+            CURRENT_INDEX_MAP[str(idx)] = name
+            desc = f" | {t('description_label')}: {td['description']}" if td.get('description') else ""
             dl_str = f" | ⏰ {get_time_left(td.get('deadline'))}" if td.get('deadline') else ""
-            print(f" 🔥 {name} [В:{td['importance']}]{desc}{dl_str}")
+            print(f" [{idx}] 🔥 {name} [{t('importance_label')}: {td['importance']}]{desc}{dl_str}")
+            idx += 1
 
     if other_tasks:
         if folders or notes or in_progress_tasks: print()
         print(t("tasks_title"))
         for name, td in sorted(other_tasks.items(), key=lambda x: x[1]["importance"], reverse=True):
-            desc = f" | {td['description']}" if td.get('description') else ""
-            link = f" | 🔗 [{td['linked_note']}]" if td.get('linked_note') else ""
-            dep = f" | 🔒 [{td['depends_on']}]" if td.get('depends_on') else ""
+            CURRENT_INDEX_MAP[str(idx)] = name
+            desc = f" | {t('description_label')}: {td['description']}" if td.get('description') else ""
+            link = f" | 🔗 [См: {td['linked_note']}]" if td.get('linked_note') else ""
+            dep = f" | 🔒 [Ждёт: {td['depends_on']}]" if td.get('depends_on') else ""
             dl_str = f" | ⏰ {get_time_left(td.get('deadline'))}" if td.get('deadline') else ""
-            print(f" ✅ {name} [В:{td['importance']}]{desc}{link}{dep}{dl_str}")
-    print("="*42)
+            print(f" [{idx}] ✅ {name} [{t('importance_label')}: {td['importance']}]{desc}{link}{dep}{dl_str}")
+            idx += 1
+    print("="*50)
+
+def resolve_numeric_shortcuts(raw_cmd):
+    """Заменяет порядковый номер объекта, [2]... на его точное имя в кавычках."""
+    stripped = raw_cmd.strip()
+    # 1. Если пользователь ввёл просто одну цифру — возвращаем точное имя папки или заметки
+    if stripped in CURRENT_INDEX_MAP:
+        return CURRENT_INDEX_MAP[stripped]
+
+    low = stripped.lower()
+    # 2. Команды, где первым аргументом идёт имя объекта (можно заменить цифру на "имя")
+    obj_cmds = [
+        "\\процесс ", "\\process ", "\\завершить ", "\\complete ", "\\решено ", "\\resolved ",
+        "\\править ", "\\edit ", "\\чек ", "\\check ", "\\дописать ", "\\append ",
+        "\\дедлайн ", "\\deadline ", "\\оценка ", "\\estimate ", "\\повтор ", "\\repeat ",
+        "\\разбить ", "\\split ", "\\зашифровать ", "\\encrypt ", "\\расшифровать ", "\\decrypt ",
+        "\\изменить важность ", "\\change importance ", "\\изменить описание ", "\\change description ",
+        "\\изменить название ", "\\change name ", "\\файл ", "\\file ", "\\открыть файл ", "\\open file ",
+        "\\перенести ", "\\move ", "\\связать ", "\\link ", "\\требует ", "\\requires "
+    ]
+    for prefix in obj_cmds:
+        if low.startswith(prefix):
+            rest = stripped[len(prefix):].strip()
+            parts = rest.split(maxsplit=1)
+            if parts and parts[0] in CURRENT_INDEX_MAP:
+                real_name = f'"{CURRENT_INDEX_MAP[parts[0]]}"'
+                return stripped[:len(prefix)] + real_name + (f" {parts[1]}" if len(parts) > 1 else "")
+
+    # 3. Массовое удаление по цифрам через запятую (\удалить 1, 3, 4)
+    for del_pref in ["\\удалить ", "\\delete "]:
+        if low.startswith(del_pref):
+            items = [x.strip() for x in stripped[len(del_pref):].split(",")]
+            resolved = [f'"{CURRENT_INDEX_MAP[x]}"' if x in CURRENT_INDEX_MAP else x for x in items]
+            return stripped[:len(del_pref)] + ", ".join(resolved)
+
+    return stripped
+
 def print_help():
     print(t("help_title"))
+    p = config.get("cmd_prefix", "\\")
     if config["lang"] == "ru":
-        print("  • Имя папки/заметки — открыть | = [пример] — калькулятор | обратно — назад")
-        print("  • \\команды | \\гайд — справка и полная инструкция")
-        print("  • \\сервер [IP] — задать адрес ПК (напр. \\сервер 192.168.1.45)")
-        print("  • \\пуш — отправить базу и статистику на ноутбук по Wi-Fi")
-        print("  • \\пулл — скачать свежую базу с ноутбука на телефон")
-        print("  • \\обновить код — скачать обновления скриптов с ПК по Wi-Fi")
-        print("  • \\туннель — режим фокусировки (1 главная задача на экране)")
-        print("  • \\план на день / \\today | \\расписание [ЧЧ.ММ] — дела на сегодня")
-        print("  • \\календарь [месяц] | \\матрица приоритетов | \\матрица — аналитика")
-        print("  • \\спринт | \\итоги дня | \\статистика — планирование и графики")
-        print("  • \\архив | \\восстановить \"имя\" | \\алиас [сокр] \"[команда]\"")
-        print("  • \\отменить (\\undo) | \\проверить базу | \\лечить базу | \\пересобрать все")
-        print("  • \\разобрать текст — запустить NLP-анализатор для разбора речи")
-        print("  • \\сохранить [1-10] | \\запустить [1-10] | \\дерево [слот]")
-        print("  • \\создать \"имя\" | \\создать задачу \"имя\" [прио] [время дата] [буст] \"опис\"")
-        print("  • \\шаблон [учёба / проект] \"имя\" | \\разбить \"задача\" [частей]")
-        print("  • \\удалить \"имя 1\", \"имя 2\" | \\процесс / \\завершить / \\решено \"имя\"")
-        print("  • \\оценка \"имя\" [мин] | \\требует \"А\" от \"Б\" | \\повтор \"имя\" [дней]")
-        print("  • \\перенести \"имя\" в \"папка\" | \\фильтр [условие] [действие]")
-        print("  • \\изменить важность / описание / название \"имя\" [значение]")
-        print("  • \\написать / \\дописать / \\править \"имя\" — заметки и редактор строк")
-        print("  • \\зашифровать / \\расшифровать \"заметка\" [пароль]")
-        print("  • \\связать \"задача\" с \"заметка\" | \\чек \"заметка\" [строка] | \\инбокс [текст]")
-        print("  • \\глобальный поиск [текст] | \\телепорт \"имя\" | \\фокус [\"задача\"] [мин]")
+        print("  • [Имя папки / заметки] — открыть папку или прочитать заметку")
+        print("  • обратно — вернуться на уровень назад (или выйти из Главного меню)")
+        print("  • = [выражение] — встроенный калькулятор (пример: = 45 * 3 + 120)")
+        print(f"  • {p}команды — этот список команд")
+        print(f"  • {p}гайд — подробная инструкция по каждой команде")
+        print(f"  • {p}префикс [символ] — сменить символ команд (например: {p}префикс .)")
+        print(f"  • {p}сервер [IP] — задать локальный IP-адрес ПК (напр. {p}сервер 192.168.1.45)")
+        print(f"  • {p}привязать \"имя\" [PIN] — зарегистрировать телефон по коду от Ангела")
+        print(f"  • {p}пуш — отправить базу, архив и реальное время задач на ПК по Wi-Fi")
+        print(f"  • {p}пулл — скачать свежую базу данных с ПК на телефон")
+        print(f"  • {p}обновить код — скачать обновления скриптов с ПК и перезапустить")
+        print(f"  • {p}русский / {p}english / {p}выйти — смена языка и выход")
+        print(f"  • {p}создать \"имя\" — создать новую папку")
+        print(f"  • {p}создать задачу \"имя\" [важность] [дата] [буст] \"описание\" — создать задачу")
+        print(f"  • {p}создать шаблон \"папка\" \"шаблон\" — сохранить папку как шаблон")
+        print(f"  • {p}шаблон \"шаблон\" \"новое имя\" — развернуть шаблон ('учёба', 'проект')")
+        print(f"  • {p}разбить \"имя задачи\" [частей] — разделить задачу на цепочку подзадач")
+        print(f"  • {p}удалить \"имя 1\", \"имя 2\" — удалить объекты через запятую")
+        print(f"  • {p}перенести \"имя\" в \"папка\" — переместить объект в другую папку")
+        print(f"  • {p}фильтр [условие] [действие] — массовое удаление или перенос задач")
+        print(f"  • {p}процесс / {p}завершить / {p}решено \"имя\" — управление статусом задачи")
+        print(f"  • {p}дедлайн \"имя\" [время дата] [буст] — установить или перенести срок")
+        print(f"  • {p}оценка \"имя\" [минут] — задать примерное время на выполнение")
+        print(f"  • {p}требует \"Задача А\" от \"Задача Б\" — заблокировать А до решения Б")
+        print(f"  • {p}повтор \"имя\" [дней] — сделать задачу регулярной")
+        print(f"  • {p}изменить важность / описание / название \"имя\" [значение] — редактура")
+        print(f"  • {p}написать / {p}дописать / {p}править \"имя\" — заметки и построчный редактор")
+        print(f"  • {p}чек \"имя заметки\" [номер строки] — переключить галочку [ ] / [x]")
+        print(f"  • {p}связать \"задача\" с \"заметка\" — прикрепить конспект к задаче")
+        print(f"  • {p}инбокс [текст] — быстро сохранить мысль в папку заметок")
+        print(f"  • {p}зашифровать / {p}расшифровать \"имя\" [пароль] — шифрование заметки")
+        print(f"  • {p}разобрать текст — запустить NLP-анализатор для разбора речи")
+        print(f"  • {p}туннель — режим фокусировки (только 1 главная задача на экране)")
+        print(f"  • {p}план на день / {p}расписание [ЧЧ.ММ] — срочные дела и график дня")
+        print(f"  • {p}календарь [месяц] / {p}матрица приоритетов / {p}матрица — аналитика")
+        print(f"  • {p}спринт / {p}итоги дня / {p}статистика — планирование и графики")
+        print(f"  • {p}архив / {p}восстановить \"имя\" — просмотр и возврат решённых задач")
+        print(f"  • {p}глобальный поиск [запрос] / {p}телепорт \"имя\" — поиск и переход")
+        print(f"  • {p}фокус [\"задача\"] [минуты] — таймер концентрации")
+        print(f"  • {p}алиас [сокращение] \"[команда]\" / {p}отменить — макросы и откат")
+        print(f"  • {p}сохранить [1-10] / {p}запустить [1-10] / {p}дерево [слот] — бэкапы")
+        print(f"  • {p}проверить базу / {p}лечить базу / {p}пересобрать все — Доктор")
     else:
-        print("  • Folder/Note name — open | = [math] — calculator | back — go up")
-        print("  • \\commands | \\guide — help and full encyclopedia")
-        print("  • \\server [IP] — set PC IP address (e.g. \\server 192.168.1.45)")
-        print("  • \\push — send database and stats to PC via Wi-Fi")
-        print("  • \\pull — download fresh database from PC to phone")
-        print("  • \\update — OTA update scripts from PC via Wi-Fi")
-        print("  • \\zen — tunnel vision mode (single top-priority task)")
-        print("  • \\today | \\schedule [HH.MM] — daily plan & time-blocking")
-        print("  • \\calendar [month] | \\eisenhower | \\habits — visual planning")
-        print("  • \\sprint | \\review | \\stats — wizards and charts")
-        print("  • \\archive | \\restore \"name\" | \\alias [short] \"[cmd]\"")
-        print("  • \\undo | \\health | \\repair | \\rebuild all")
-        print("  • \\parse text — run Semantic NLP Engine")
-        print("  • \\save [1-10] | \\run [1-10] | \\tree [slot]")
-        print("  • \\create \"name\" | \\create task \"name\" [prio] [time date] [boost] \"desc\"")
-        print("  • \\template [study / project] \"name\" | \\split \"task\" [parts]")
-        print("  • \\delete \"name 1\", \"name 2\" | \\process / \\complete / \\resolved \"name\"")
-        print("  • \\estimate \"name\" [min] | \\requires \"A\" from \"B\" | \\repeat \"name\" [days]")
-        print("  • \\move \"name\" to \"folder\" | \\filter [condition] [action]")
-        print("  • \\change importance / description / name \"name\" [value]")
-        print("  • \\write / \\append / \\edit \"name\" — notes and line editor")
-        print("  • \\encrypt / \\decrypt \"note\" [password]")
-        print("  • \\link \"task\" with \"note\" | \\check \"note\" [line] | \\inbox [text]")
-        print("  • \\global search [text] | \\teleport \"name\" | \\focus [\"task\"] [min]")
+        print(f"  • [Folder / Note] — open | back — go up | = [math] — calculator")
+        print(f"  • {p}commands | {p}guide | {p}prefix [char] — help & prefix setup")
+        print(f"  • {p}server [IP] | {p}pair \"name\" [PIN] — connect to PC server")
+        print(f"  • {p}push | {p}pull | {p}update — Wi-Fi sync & OTA code update")
+        print(f"  • {p}create \"name\" | {p}create task \"name\" [prio] [date] [boost] \"desc\"")
+        print(f"  • {p}create template \"folder\" \"tpl\" | {p}template \"tpl\" \"name\"")
+        print(f"  • {p}split \"task\" [parts] | {p}delete \"n1\", \"n2\" | {p}move \"n\" to \"f\"")
+        print(f"  • {p}process / {p}complete / {p}resolved \"name\" | {p}deadline \"name\" [date]")
+        print(f"  • {p}estimate \"name\" [min] | {p}requires \"A\" from \"B\" | {p}repeat \"name\" [d]")
+        print(f"  • {p}write / {p}append / {p}edit \"name\" | {p}check \"note\" [line]")
+        print(f"  • {p}encrypt / {p}decrypt \"note\" [pass] | {p}parse text — NLP parser")
+        print(f"  • {p}zen | {p}today | {p}schedule [HH.MM] | {p}calendar | {p}eisenhower | {p}habits")
+        print(f"  • {p}sprint | {p}review | {p}stats | {p}archive | {p}restore \"name\"")
+        print(f"  • {p}global search [q] | {p}teleport \"name\" | {p}focus [\"task\"] [min]")
+        print(f"  • {p}save [1-10] | {p}run [1-10] | {p}tree [slot] | {p}undo | {p}health | {p}repair")
 
 def print_guide():
-    print("\n" + "📘" + "="*15 + " МОБИЛЬНЫЙ ГАЙД ПО СИСТЕМЕ " + "="*15)
+    p = config.get("cmd_prefix", "\\")
+    print("\n" + "📘" + "="*15 + " МОБИЛЬНАЯ ЭНЦИКЛОПЕДИЯ КОМАНД " + "="*15)
     if config["lang"] == "ru":
-        print("""
-1. СИНХРОНИЗАЦИЯ С НОУТБУКОМ ПО WI-FI:
-   • \\сервер 192.168.1.X — сохраняет локальный IP ноутбука (смотрите его в окне Ангела).
-   • \\пуш — отправляет все созданные/решённые задачи и точные тайминги на ПК в песочницу.
-   • \\пулл — скачивает актуальную базу с ноутбука на телефон (старая копия идёт в слот #10).
-   • \\обновить код — скачивает свежие файлы кода с ПК и перезапускает программу.
+        print(f"""
+1. СИНХРОНИЗАЦИЯ С ПК ПО WI-FI И БЕЗОПАСНОСТЬ:
+   • {p}префикс . — меняет символ команд на точку (чтобы не переключать раскладку).
+   • {p}сервер 192.168.1.X — сохраняет локальный IP ноутбука (указан в окне Ангела на ПК).
+   • {p}привязать "Телефон" 0000 — регистрирует устройство по одноразовому PIN-коду от ПК.
+     При каждом обмене данными телефон получает новый одноразовый ключ (Rolling Token).
+   • {p}пуш — отправляет мобильную базу, архив и точное время решения задач на ноутбук.
+   • {p}пулл — скачивает актуальную базу с ноутбука (старая копия идёт в слот #10).
+   • {p}обновить код — скачивает свежие версии скриптов с ноутбука и перезапускает программу.
 
-2. ОСНОВНЫЕ ИНСТРУМЕНТЫ НА ТЕЛЕФОНЕ:
-   • Кавычки: имена из 2+ слов берите в кавычки "моя задача". Калькулятор: = 45 * 2.
-   • \\туннель — скрывает лишнее и оставляет на экране только 1 главную задачу.
-   • \\разобрать текст — запускает NLP-движок для превращения абзаца текста в задачи/заметки.
-   • \\править "заметка" — построчный редактор (e N текст, d N, i N текст).
-   • \\зашифровать / \\расшифровать "заметка" [пароль] — защита текста через XOR+Base64.
+2. СОЗДАНИЕ, ЗАДАЧИ И ПЛАНИРОВАНИЕ:
+   • Кавычки: многословные имена берите в кавычки "моя задача". Калькулятор: = 45 * 2.
+   • {p}создать "папка" / {p}создать задачу "имя" [важность] [дата] [буст] "описание".
+   • {p}процесс / {p}завершить / {p}решено "имя" — перевод в работу, пауза или закрытие в архив.
+   • {p}дедлайн "имя" [время дата] [буст] / {p}оценка "имя" [мин] / {p}повтор "имя" [дней].
+   • {p}разбить "задача" [частей] — делит задачу на цепочку последовательных подзадач.
+   • {p}туннель — скрывает меню и оставляет только 1 самую важную задачу.
+   • {p}план на день / {p}расписание [ЧЧ.ММ] / {p}календарь / {p}матрица приоритетов.
+
+3. ЗАМЕТКИ, ШИФРОВАНИЕ И NLP-РАЗБОР ТЕКСТА:
+   • {p}написать "имя" "текст" / {p}дописать "имя" "- [ ] пункт" / {p}чек "имя" [строка].
+   • {p}править "имя" — построчный редактор (e N текст, d N, i N текст, q).
+   • {p}зашифровать / {p}расшифровать "имя" [пароль] — защита текста через XOR+Base64.
+   • {p}разобрать текст — превращает вставленный абзац речи или список в задачи и заметки.
+   • {p}проверить базу / {p}лечить базу / {p}пересобрать все — диагностика и восстановление.
 """)
     else:
-        print("""
-1. WIFI SYNC WITH PC:
-   • \\server 192.168.1.X — saves PC local IP (shown in Angel window on PC).
-   • \\push — sends mobile database and exact completion timestamps to PC sandbox.
-   • \\pull — downloads fresh database from PC to phone (backs up old state to slot #10).
-   • \\update — downloads updated script files from PC and restarts the app.
+        print(f"""
+1. WIFI SYNC & SECURITY:
+   • {p}prefix . — changes command prefix to a dot for faster mobile typing.
+   • {p}server 192.168.1.X — saves PC local IP (shown in Angel window on PC).
+   • {p}pair "Phone" 0000 — registers device using one-time PIN from PC server.
+   • {p}push / {p}pull / {p}update — push mobile changes, pull PC DB, or OTA update code.
 
-2. CORE MOBILE TOOLS:
-   • Quotes: wrap multi-word names in quotes "my task". Calculator: = 45 * 2.
-   • \\zen — tunnel vision mode showing only the single highest-priority task.
-   • \\parse text — runs Semantic NLP Engine to parse natural speech into tasks/notes.
-   • \\edit "note" — interactive line editor (e N text, d N, i N text).
-   • \\encrypt / \\decrypt "note" [password] — XOR+Base64 note protection.
+2. TASKS, NOTES & TOOLS:
+   • Quotes: wrap multi-word names in "quotes". Calculator: = 45 * 2.
+   • {p}create "folder" / {p}create task "name" [prio] [date] [boost] "desc".
+   • {p}process / {p}complete / {p}resolved "name" / {p}split "task" [parts].
+   • {p}write / {p}append / {p}edit "name" / {p}encrypt / {p}decrypt "name" [pass].
+   • {p}parse text — run Semantic NLP Engine to parse speech into tasks and notes.
+   • {p}zen / {p}today / {p}schedule / {p}calendar / {p}eisenhower / {p}habits / {p}stats.
 """)
-    print("="*57)
+    print("="*62)
 
 def translate_default_folders(node, to_lang):
     content = node.get("__content__", {})
@@ -1204,7 +1278,8 @@ def main():
         for short_cmd, full_cmd in sorted(aliases.items(), key=lambda x: len(x[0]), reverse=True):
             if raw_user_input == short_cmd or raw_user_input.startswith(short_cmd + " "):
                 user_input = raw_user_input.replace(short_cmd, full_cmd, 1); break
-                
+
+        user_input = resolve_numeric_shortcuts(user_input)
         user_input_lower = user_input.lower()
         
         if user_input_lower in ["\\выйти", "\\exit"]:

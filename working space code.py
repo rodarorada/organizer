@@ -289,6 +289,7 @@ LOCALIZATION = {
 config = {"lang": "ru"}
 SEARCH_TELEPORT_CACHE = {}
 UNDO_STACK = []
+CURRENT_INDEX_MAP = {}
 
 def t(key):
     return LOCALIZATION[config["lang"]].get(key, key)
@@ -594,6 +595,7 @@ def show_eisenhower_matrix(data_tree):
     print(f"⚡ 3. СРОЧНО, НО НЕ ВАЖНО (Быстро закрыть): {', '.join(q3) if q3 else 'Пусто'}")
     print(f"🗑️ 4. НЕ СРОЧНО И НЕ ВАЖНО (Отложить/Удалить): {', '.join(q4) if q4 else 'Пусто'}")
     print("="*60)
+
 def get_extremes(usage_dict):
     if not usage_dict:
         return ("—", "—")
@@ -674,6 +676,7 @@ def print_full_statistics(stats, data_tree):
         
     draw_ascii_charts(stats)
     print("="*66)
+
 def count_files(node, recursive=False):
     content = node.get("__content__", {})
     count = len(content)
@@ -728,6 +731,7 @@ def update_deadline_importance(node):
             update_deadline_importance(item)
 
 def display_content(current_folder_content):
+    CURRENT_INDEX_MAP.clear()
     print("\n" + "="*50)
     if not current_folder_content:
         print(t("empty_folder"))
@@ -743,48 +747,81 @@ def display_content(current_folder_content):
             if item.get("status") == "в процессе": in_progress_tasks[name] = item
             else: other_tasks[name] = item
 
+    idx = 1
     if folders:
         print(t("folders_title"))
         for name, folder_data in folders.items():
-            direct_files = count_files(folder_data, recursive=False)
-            total_files = count_files(folder_data, recursive=True)
-            print(f" 📂 {name} ({direct_files}) - {total_files}")
+            CURRENT_INDEX_MAP[str(idx)] = name
+            print(f" [{idx}] 📂 {name} ({count_files(folder_data)}) - {count_files(folder_data, True)}")
+            idx += 1
 
     if notes:
         if folders: print()
         print(t("notes_title"))
         for name, note_data in notes.items():
+            CURRENT_INDEX_MAP[str(idx)] = name
             n_icon = "🔐 " if note_data.get("encrypted") else "📝 "
-            print(f" {n_icon}{name}")
+            print(f" [{idx}] {n_icon}{name}")
+            idx += 1
 
     if in_progress_tasks:
         if folders or notes: print()
         print(t("tasks_in_progress"))
-        for name, task_data in sorted(in_progress_tasks.items(), key=lambda x: x[1]["importance"], reverse=True):
-            desc = f" | {t('description_label')}: {task_data['description']}" if task_data.get('description') else ""
-            link = f" | 🔗 [См: {task_data['linked_note']}]" if task_data.get('linked_note') else ""
-            pc_f = f" | 📎 [Файл ПК]" if task_data.get('attached_file') else ""
-            dep = f" | 🔒 [Ждёт: {task_data['depends_on']}]" if task_data.get('depends_on') else ""
-            rep = f" | 🔁 [{task_data['repeat_days']}д]" if task_data.get('repeat_days') else ""
-            est = f" | ⏱️ [{task_data['est_minutes']}м]" if task_data.get('est_minutes') else ""
-            time_left = get_time_left(task_data.get('deadline'))
-            dl_str = f" | ⏰ {t('deadline_label')}: {time_left}" if time_left else ""
-            print(f" 🔥 {name} [{t('importance_label')}: {task_data['importance']}] [{t('status_label')}: {t('status_in_progress')}]{desc}{link}{pc_f}{dep}{rep}{est}{dl_str}")
+        for name, td in sorted(in_progress_tasks.items(), key=lambda x: x[1]["importance"], reverse=True):
+            CURRENT_INDEX_MAP[str(idx)] = name
+            desc = f" | {t('description_label')}: {td['description']}" if td.get('description') else ""
+            dl_str = f" | ⏰ {get_time_left(td.get('deadline'))}" if td.get('deadline') else ""
+            print(f" [{idx}] 🔥 {name} [{t('importance_label')}: {td['importance']}]{desc}{dl_str}")
+            idx += 1
 
     if other_tasks:
         if folders or notes or in_progress_tasks: print()
         print(t("tasks_title"))
-        for name, task_data in sorted(other_tasks.items(), key=lambda x: x[1]["importance"], reverse=True):
-            desc = f" | {t('description_label')}: {task_data['description']}" if task_data.get('description') else ""
-            link = f" | 🔗 [См: {task_data['linked_note']}]" if task_data.get('linked_note') else ""
-            pc_f = f" | 📎 [Файл ПК]" if task_data.get('attached_file') else ""
-            dep = f" | 🔒 [Ждёт: {task_data['depends_on']}]" if task_data.get('depends_on') else ""
-            rep = f" | 🔁 [{task_data['repeat_days']}д]" if task_data.get('repeat_days') else ""
-            est = f" | ⏱️ [{task_data['est_minutes']}м]" if task_data.get('est_minutes') else ""
-            time_left = get_time_left(task_data.get('deadline'))
-            dl_str = f" | ⏰ {t('deadline_label')}: {time_left}" if time_left else ""
-            print(f" ✅ {name} [{t('importance_label')}: {task_data['importance']}] [{t('status_label')}: {t('status_created')}]{desc}{link}{pc_f}{dep}{rep}{est}{dl_str}")
+        for name, td in sorted(other_tasks.items(), key=lambda x: x[1]["importance"], reverse=True):
+            CURRENT_INDEX_MAP[str(idx)] = name
+            desc = f" | {t('description_label')}: {td['description']}" if td.get('description') else ""
+            link = f" | 🔗 [См: {td['linked_note']}]" if td.get('linked_note') else ""
+            dep = f" | 🔒 [Ждёт: {td['depends_on']}]" if td.get('depends_on') else ""
+            dl_str = f" | ⏰ {get_time_left(td.get('deadline'))}" if td.get('deadline') else ""
+            print(f" [{idx}] ✅ {name} [{t('importance_label')}: {td['importance']}]{desc}{link}{dep}{dl_str}")
+            idx += 1
     print("="*50)
+
+def resolve_numeric_shortcuts(raw_cmd):
+    """Заменяет порядковый номер объекта, [2]... на его точное имя в кавычках."""
+    stripped = raw_cmd.strip()
+    # 1. Если пользователь ввёл просто одну цифру — возвращаем точное имя папки или заметки
+    if stripped in CURRENT_INDEX_MAP:
+        return CURRENT_INDEX_MAP[stripped]
+
+    low = stripped.lower()
+    # 2. Команды, где первым аргументом идёт имя объекта (можно заменить цифру на "имя")
+    obj_cmds = [
+        "\\процесс ", "\\process ", "\\завершить ", "\\complete ", "\\решено ", "\\resolved ",
+        "\\править ", "\\edit ", "\\чек ", "\\check ", "\\дописать ", "\\append ",
+        "\\дедлайн ", "\\deadline ", "\\оценка ", "\\estimate ", "\\повтор ", "\\repeat ",
+        "\\разбить ", "\\split ", "\\зашифровать ", "\\encrypt ", "\\расшифровать ", "\\decrypt ",
+        "\\изменить важность ", "\\change importance ", "\\изменить описание ", "\\change description ",
+        "\\изменить название ", "\\change name ", "\\файл ", "\\file ", "\\открыть файл ", "\\open file ",
+        "\\перенести ", "\\move ", "\\связать ", "\\link ", "\\требует ", "\\requires "
+    ]
+    for prefix in obj_cmds:
+        if low.startswith(prefix):
+            rest = stripped[len(prefix):].strip()
+            parts = rest.split(maxsplit=1)
+            if parts and parts[0] in CURRENT_INDEX_MAP:
+                real_name = f'"{CURRENT_INDEX_MAP[parts[0]]}"'
+                return stripped[:len(prefix)] + real_name + (f" {parts[1]}" if len(parts) > 1 else "")
+
+    # 3. Массовое удаление по цифрам через запятую (\удалить 1, 3, 4)
+    for del_pref in ["\\удалить ", "\\delete "]:
+        if low.startswith(del_pref):
+            items = [x.strip() for x in stripped[len(del_pref):].split(",")]
+            resolved = [f'"{CURRENT_INDEX_MAP[x]}"' if x in CURRENT_INDEX_MAP else x for x in items]
+            return stripped[:len(del_pref)] + ", ".join(resolved)
+
+    return stripped
+    
 def load_config():
     if os.path.exists(CONFIG_FILE):
         try:
@@ -799,146 +836,235 @@ def save_config():
 def print_help():
     print(t("help_title"))
     if config["lang"] == "ru":
-        print("  • Имя папки/заметки — войти в папку или прочитать заметку (с [[wiki-ссылками]])")
-        print("  • = [выражение] — встроенный калькулятор (например: = 45 * 3 + 15)")
-        print("  • обратно — шаг назад / выйти в Главном меню")
-        print("  • \\команды — краткий список | \\гайд — подробная энциклопедия")
-        print("  • \\туннель — режим фокусировки (на экране остаётся только 1 главная задача)")
-        print("  • \\план на день / \\today — список дел на сегодня с подсчётом часов")
-        print("  • \\расписание [ЧЧ.ММ] — умный Time-blocking (расставит дела по часам)")
-        print("  • \\календарь [месяц 1-12] — визуальный календарь дедлайнов")
+        print("  • [Имя папки / заметки] — открыть папку или прочитать заметку")
+        print("  • обратно — вернуться на уровень назад (или выйти из Главного меню)")
+        print("  • = [выражение] — встроенный калькулятор (пример: = 45 * 3 + 120)")
+        print("  • \\команды — этот список команд")
+        print("  • \\гайд — подробная энциклопедия по каждой команде")
+        print("  • \\русский — переключить интерфейс на русский язык")
+        print("  • \\english — переключить интерфейс на английский язык")
+        print("  • \\выйти — завершить работу программы")
+        print("  • \\создать \"имя\" — создать новую папку")
+        print("  • \\создать задачу \"имя\" [важность] [дата] [буст] \"описание\" — создать задачу")
+        print("  • \\создать шаблон \"имя папки\" \"имя шаблона\" — сохранить папку как шаблон")
+        print("  • \\шаблон \"имя шаблона\" \"новое имя\" — развернуть шаблон (есть 'учёба' и 'проект')")
+        print("  • \\разбить \"имя задачи\" [частей] — разделить задачу на цепочку подзадач")
+        print("  • \\удалить \"имя 1\", \"имя 2\" — удалить объекты через запятую")
+        print("  • \\перенести \"имя\" в \"папка\" — переместить объект в другую папку")
+        print("  • \\фильтр [условие] [действие] — массовое удаление или перенос задач")
+        print("  • \\процесс \"имя\" — перевести задачу в активную работу")
+        print("  • \\завершить \"имя\" — поставить выполнение задачи на паузу")
+        print("  • \\решено \"имя\" — закрыть задачу и перенести в Архив")
+        print("  • \\дедлайн \"имя\" [время дата] [буст] — установить или перенести срок")
+        print("  • \\оценка \"имя\" [минут] — задать примерное время на выполнение")
+        print("  • \\требует \"Задача А\" от \"Задача Б\" — заблокировать А до решения Б")
+        print("  • \\повтор \"имя\" [дней] — сделать задачу регулярной")
+        print("  • \\изменить важность \"имя\" [число] — изменить приоритет задачи")
+        print("  • \\изменить описание \"имя\" \"текст\" — изменить описание задачи")
+        print("  • \\изменить название \"старое\" \"новое\" — переименовать объект")
+        print("  • \\файл \"имя задачи\" — прикрепить реальный файл с диска ПК")
+        print("  • \\открыть файл \"имя задачи\" — запустить прикреплённый файл Windows")
+        print("  • \\написать \"имя\" \"текст\" — создать текстовую заметку")
+        print("  • \\дописать \"имя\" \"текст\" — добавить строку в конец заметки")
+        print("  • \\править \"имя\" — запустить построчный редактор заметки")
+        print("  • \\чек \"имя заметки\" [номер строки] — переключить галочку [ ] / [x]")
+        print("  • \\связать \"задача\" с \"заметка\" — прикрепить конспект к задаче")
+        print("  • \\инбокс [текст] — быстро сохранить мысль в папку заметок")
+        print("  • \\зашифровать \"имя заметки\" [пароль] — зашифровать текст заметки")
+        print("  • \\расшифровать \"имя заметки\" [пароль] — снять пароль с заметки")
+        print("  • \\разобрать текст — запустить NLP-анализатор для разбора речи")
+        print("  • \\из буфера — разобрать скопированный текст из буфера обмена")
+        print("  • \\туннель — режим фокусировки (только 1 главная задача на экране)")
+        print("  • \\план на день — список срочных задач с подсчётом часов")
+        print("  • \\расписание [ЧЧ.ММ] — автоматический почасовой график (Time-blocking)")
+        print("  • \\календарь [месяц 1-12] — визуальная сетка дедлайнов на месяц")
         print("  • \\матрица приоритетов — раскладка дел по Матрице Эйзенхауэра")
-        print("  • \\матрица — трекер регулярности привычек за 14 дней")
+        print("  • \\матрица — трекер регулярности привычек за последние 14 дней")
         print("  • \\спринт — мастер недельного планирования")
-        print("  • \\итоги дня — мастер вечерней рефлексии с записью в Дневник")
-        print("  • \\статистика — аналитика, графики и детектор висяков")
-        print("  • \\архив — закрытые задачи | \\восстановить \"имя\" — вернуть из архива")
-        print("  • \\алиас [сокращение] \"[команда]\" — быстрый псевдоним")
-        print("  • \\отменить / \\undo — отменить последнее изменение базы")
-        print("  • \\откат телефона — отменить изменения, пришедшие с телефона по Wi-Fi")
-        print("  • \\проверить базу / \\лечить базу / \\пересобрать все / \\лечить \"имя\" [1-4] — Доктор")
-        print("  • \\разобрать текст — запустить Семантический NLP-движок для разбора текста")
-        print("  • \\из буфера — превратить скопированный в буфер текст в задачи/чек-листы")
-        print("  • \\экспорт [слот] / \\импорт — выгрузка в Загрузки или выбор через Проводник")
-        print("  • \\сохранить [1-10] / \\запустить [1-10] / \\дерево [слот] — бэкапы и карта")
-        print("  • \\создать \"имя\" | \\создать задачу \"имя\" [приоритет] [время дата] [буст] \"описание\"")
-        print("  • \\шаблон [учёба / проект] \"название\" — развернуть готовый проект")
-        print("  • \\разбить \"имя задачи\" [на сколько частей] — декомпозиция с зависимостями")
-        print("  • \\удалить \"имя 1\", \"имя 2\" — удалить объекты (через запятую)")
-        print("  • \\процесс / \\завершить / \\решено \"имя\" — управление статусами")
-        print("  • \\файл \"имя задачи\" — прикрепить реальный файл ПК | \\открыть файл \"имя\" — запустить")
-        print("  • \\оценка \"имя\" [минут] | \\требует \"А\" от \"Б\" | \\повтор \"имя\" [дней]")
-        print("  • \\перенести \"имя\" в \"папка\" | \\фильтр [условие] [действие]")
-        print("  • \\изменить важность / описание / название \"имя\" [значение]")
-        print("  • \\написать / \\дописать / \\править \"имя\" — создание и построчный редактор заметок")
-        print("  • \\зашифровать / \\расшифровать \"имя заметки\" [пароль]")
-        print("  • \\связать \"задача\" с \"заметка\" | \\чек \"заметка\" [строка] | \\инбокс [текст]")
-        print("  • \\глобальный поиск [текст] | \\телепорт \"имя\" | \\фокус [\"задача\"] [минуты]")
+        print("  • \\итоги дня — мастер вечерней рефлексии с записью в дневник")
+        print("  • \\статистика — подробная аналитика, графики и детектор висяков")
+        print("  • \\архив — просмотр списка всех решённых задач")
+        print("  • \\восстановить \"имя\" — вернуть задачу из архива в текущую папку")
+        print("  • \\глобальный поиск [запрос] — поиск по всем папкам и текстам")
+        print("  • \\телепорт \"имя\" — мгновенный переход в папку с найденным объектом")
+        print("  • \\фокус [\"задача\"] [минуты] — запустить таймер концентрации")
+        print("  • \\алиас [сокращение] \"[команда]\" — создать быстрый псевдоним")
+        print("  • \\отменить — отменить последнее изменение базы данных")
+        print("  • \\синхронизировать — применить изменения, присланные с телефона по Wi-Fi")
+        print("  • \\откат телефона — отменить синхронизацию с телефоном и вернуть ПК-версию")
+        print("  • \\сохранить [1-10] — сохранить базу в резервный слот")
+        print("  • \\запустить [1-10] — загрузить базу из резервного слота")
+        print("  • \\дерево [слот] — показать полную иерархию папок и задач")
+        print("  • \\экспорт [слот] — выгрузить файл базы в папку Загрузки")
+        print("  • \\импорт — загрузить файл базы через Проводник Windows")
+        print("  • \\проверить базу — диагностика ошибок в базе данных")
+        print("  • \\лечить базу — автоматическое исправление найденных ошибок")
+        print("  • \\пересобрать все — реконструировать все объекты из истории команд")
+        print("  • \\лечить \"имя\" [1-4] — точечное лечение конкретного объекта")
     else:
-        print("  • Folder/Note name — enter folder or read note (with [[wiki-links]])")
-        print("  • = [math] — built-in calculator (e.g., = 45 * 3 + 15)")
-        print("  • back — go back / exit from Main menu")
-        print("  • \\commands — short syntax list | \\guide — detailed encyclopedia")
-        print("  • \\zen — tunnel vision mode (shows only the single top-priority task)")
-        print("  • \\today — daily plan with total time estimate")
-        print("  • \\schedule [HH.MM] — smart Time-blocking schedule")
-        print("  • \\calendar [month 1-12] — visual ASCII deadline calendar")
-        print("  • \\eisenhower — Eisenhower priority matrix")
-        print("  • \\habits — 14-day habit consistency matrix")
-        print("  • \\sprint — weekly planning wizard")
-        print("  • \\review — evening reflection wizard saved to Diary")
-        print("  • \\stats — analytics, charts & chronic task detector")
-        print("  • \\archive — closed tasks | \\restore \"name\" — restore from archive")
+        print("  • [Folder / Note name] — open folder or read note")
+        print("  • back — go back one level (or exit from Main menu)")
+        print("  • = [expression] — built-in calculator (e.g., = 45 * 3 + 120)")
+        print("  • \\commands — show this command list")
+        print("  • \\guide — detailed encyclopedia for every command")
+        print("  • \\create \"name\" — create a new folder")
+        print("  • \\create task \"name\" [prio] [date] [boost] \"desc\" — create a task")
+        print("  • \\create template \"folder\" \"template\" — save folder as template")
+        print("  • \\template \"template\" \"new name\" — deploy template ('study', 'project')")
+        print("  • \\split \"task\" [parts] — split task into chained subtasks")
+        print("  • \\delete \"name 1\", \"name 2\" — delete comma-separated items")
+        print("  • \\move \"name\" to \"folder\" — move object to another folder")
+        print("  • \\filter [condition] [action] — batch delete or move tasks")
+        print("  • \\process / \\complete / \\resolved \"name\" — manage task status")
+        print("  • \\deadline \"name\" [time date] [boost] — set or update deadline")
+        print("  • \\estimate \"name\" [minutes] — set estimated duration")
+        print("  • \\requires \"Task A\" from \"Task B\" — block A until B is resolved")
+        print("  • \\repeat \"name\" [days] — set recurring interval")
+        print("  • \\change importance / description / name \"name\" [value] — edit object")
+        print("  • \\file \"task\" / \\open file \"task\" — attach or launch local PC file")
+        print("  • \\write / \\append / \\edit \"name\" — create, append, or line-edit note")
+        print("  • \\check \"note\" [line] — toggle checkbox [ ] / [x]")
+        print("  • \\link \"task\" with \"note\" — attach note to task")
+        print("  • \\inbox [text] — quick save thought to notes folder")
+        print("  • \\encrypt / \\decrypt \"note\" [password] — XOR+Base64 note protection")
+        print("  • \\parse text / \\from clipboard — run Semantic NLP Engine")
+        print("  • \\zen — tunnel vision mode (single top-priority task)")
+        print("  • \\today / \\schedule [HH.MM] — daily plan and time-blocking")
+        print("  • \\calendar [month] / \\eisenhower / \\habits — visual planning")
+        print("  • \\sprint / \\review / \\stats — planning wizards and analytics")
+        print("  • \\archive / \\restore \"name\" — view or restore resolved tasks")
+        print("  • \\global search [query] / \\teleport \"name\" — search and jump")
+        print("  • \\focus [\"task\"] [minutes] — start focus timer")
         print("  • \\alias [short] \"[command]\" — create command shortcut")
         print("  • \\undo — revert last database change")
-        print("  • \\revert mobile — undo changes pushed from phone via Wi-Fi")
-        print("  • \\health / \\repair / \\rebuild all / \\heal \"name\" [1-4] — Doctor utility")
-        print("  • \\parse text — run Semantic NLP Engine on raw text")
-        print("  • \\from clipboard — convert clipboard text into tasks/checklists")
-        print("  • \\export [slot] / \\import — export to Downloads or load via Explorer")
+        print("  • \\sync / \\revert mobile — apply or revert Wi-Fi mobile sync")
         print("  • \\save [1-10] / \\run [1-10] / \\tree [slot] — backups & hierarchy")
-        print("  • \\create \"name\" | \\create task \"name\" [prio] [time date] [boost] \"desc\"")
-        print("  • \\template [study / project] \"name\" — deploy ready project kit")
-        print("  • \\split \"task name\" [parts] — decompose task into chained subtasks")
-        print("  • \\delete \"name 1\", \"name 2\" — delete comma-separated items")
-        print("  • \\process / \\complete / \\resolved \"name\" — task workflow")
-        print("  • \\file \"task name\" — attach local PC file | \\open file \"name\" — launch it")
-        print("  • \\estimate \"name\" [min] | \\requires \"A\" from \"B\" | \\repeat \"name\" [days]")
-        print("  • \\move \"name\" to \"folder\" | \\filter [condition] [action]")
-        print("  • \\change importance / description / name \"name\" [value]")
-        print("  • \\write / \\append / \\edit \"name\" — create and line-edit notes")
-        print("  • \\encrypt / \\decrypt \"note name\" [password]")
-        print("  • \\link \"task\" with \"note\" | \\check \"note\" [line] | \\inbox [text]")
-        print("  • \\global search [text] | \\teleport \"name\" | \\focus [\"task\"] [min]")
+        print("  • \\export [slot] / \\import — export to Downloads or load via Explorer")
+        print("  • \\health / \\repair / \\rebuild all / \\heal \"name\" [1-4] — Doctor")
+
 def print_guide():
-    print("\n" + "📘" + "="*22 + " ЭНЦИКЛОПЕДИЯ ОРГАНАЙЗЕРА ULTIMATE " + "="*22)
+    print("\n" + "📘" + "="*20 + " ПОДРОБНАЯ ЭНЦИКЛОПЕДИЯ КОМАНД " + "="*20)
     if config["lang"] == "ru":
         print("""
-1. КАВЫЧКИ, КАЛЬКУЛЯТОР И НАВИГАЦИЯ:
-   • Многословные имена и описания берите в кавычки: "моя задача", "текст".
-   • Калькулятор: начните ввод со знака '=', например: = 45 * 3 + 120.
-   • Чтение заметок: введите имя заметки для постраничного просмотра, поиска по тексту (f)
-     и перехода по связанным заметкам в двойных скобках [[имя заметки]] (клавиша w).
+1. БАЗОВЫЕ ПРАВИЛА И НАВИГАЦИЯ:
+   • Кавычки: Любое имя папки, задачи или текст, состоящие из 2 и более слов, ОБЯЗАТЕЛЬНО
+     берите в двойные кавычки: "моя задача", "важные дела".
+   • Открытие: Введите имя папки без слэша, чтобы войти в неё. Введите имя заметки, чтобы
+     открыть её для постраничного чтения (клавиши: n — след. стр., p — пред. стр.,
+     f слово — поиск внутри текста, w имя — переход по [[wiki-ссылке]]).
+   • обратно — шаг назад на уровень выше (из Главного меню завершает работу программы).
+   • = [выражение] — встроенный калькулятор (пример: = (120 + 45) / 3).
 
-2. ФОКУСИРОВКА, КАЛЕНДАРЬ, МАТРИЦЫ И ПЛАНИРОВАНИЕ:
-   • \\туннель — режим максимальной концентрации: скрывает всё меню и оставляет на экране
-     только 1 самую важную задачу, пока вы не закроете её или не выйдете из режима.
-   • \\план на день / \\расписание [ЧЧ.ММ] — срочные дела с подсчётом часов и Time-blocking.
-   • \\календарь [месяц 1-12] — сетка месяца с подсветкой дедлайнов [ДД] и завалов !ДД!.
-   • \\матрица приоритетов — раскладка дел по 4 квадратам Матрицы Эйзенхауэра.
-   • \\матрица — визуальный трекер привычек (регулярных задач) за последние 14 дней.
-   • \\спринт — мастер недельного планирования (итоги прошлой недели + отбор дел на новую).
-   • \\итоги дня — вечерний мастер рефлексии, сохраняющий отчёт в папку 'дневник'.
+2. СОЗДАНИЕ, ШАБЛОНЫ И РЕДАКТИРОВАНИЕ ОБЪЕКТОВ:
+   • \\создать "имя" — создаёт пустую папку в текущем разделе.
+   • \\создать задачу "имя" [важность] [время дата] [буст] "описание":
+     - [важность]: целое число (например, 10). Чем выше число, тем выше задача в списке.
+     - [время дата]: срок сдачи (формат: 19.00 29.12.26 или просто 29.12.26 — тогда время
+       автоматически ставится на 23.59). Можно пропустить.
+     - [буст]: число, на которое растёт важность каждые 10% прошедшего до дедлайна времени.
+       При просрочке система начисляет штраф +10 к важности каждые 2 часа.
+   • \\создать шаблон "имя папки" "имя шаблона" — запоминает всю структуру указанной папки
+     (вложенные папки, задачи и заметки) как многоразовый шаблон.
+   • \\шаблон "имя шаблона" "новое имя" — разворачивает сохранённый шаблон (также доступны
+     два встроенных шаблона: "учёба" и "проект").
+   • \\разбить "имя задачи" [частей] — делит крупную задачу на N этапов (от 2 до 15) и
+     автоматически связывает их цепочкой зависимостей друг за другом.
+   • \\изменить важность "имя" [число] / \\изменить описание "имя" "текст" /
+     \\изменить название "старое" "новое" — изменение параметров существующего объекта.
+   • \\перенести "имя" в "папка" — перемещает задачу или заметку в любую папку дерева.
+   • \\удалить "имя 1", "имя 2" — удаляет объекты (нельзя удалить задачу со статусом 'в процессе').
+   • \\фильтр [условие] [действие] — массовая обработка задач в текущей папке. Условия:
+     'просрочено', 'важность < 5', 'важность > 10'. Действия: 'удалить' или 'в "папка"'.
 
-3. ДЕКОМПОЗИЦИЯ, ШАБЛОНЫ, БУФЕР ОБМЕНА И ФАЙЛЫ ПК:
-   • \\разбить "имя задачи" [на сколько частей] — делит крупную задачу на цепочку подзадач,
-     связанных друг с другом зависимостями (\\требует).
-   • \\шаблон [учёба / проект] "название" — создаёт папку с готовыми заметками и задачами.
-   • \\из буфера — читает скопированный текст из буфера обмена и превращает его в задачи.
-   • \\файл "имя задачи" — прикрепляет реальный файл с диска ПК (PDF, код, архив).
-   • \\открыть файл "имя задачи" — запускает прикреплённый файл в родной программе Windows.
+3. ЖИЗНЕННЫЙ ЦИКЛ ЗАДАЧ И ЛОКАЛЬНЫЕ ФАЙЛЫ ПК:
+   • \\процесс "имя" — переводит задачу в работу (поднимает в верх списка и включает контроль
+     фокуса в модуле Ангела-хранителя).
+   • \\завершить "имя" — ставит задачу на паузу и записывает затраченное время в статистику.
+   • \\решено "имя" — закрывает задачу и переносит её в \\архив (откуда её можно вернуть
+     командой \\восстановить "имя").
+   • \\дедлайн "имя" [время дата] [буст] — ставит или переносит срок (3+ переноса фиксируются
+     в статистике как 'хронический висяк').
+   • \\оценка "имя" [минут] — задаёт ожидаемое время на задачу (используется в расписании).
+   • \\требует "Задача А" от "Задача Б" — запрещает брать Задачу А в работу, пока не решена Б.
+   • \\повтор "имя" [дней] — делает задачу регулярной: после нажатия \\решено она пересоздаётся
+     со сдвигом дедлайна на указанное число дней и отмечается в трекере привычек (\\матрица).
+   • \\файл "имя задачи" / \\открыть файл "имя задачи" — прикрепляет реальный файл с диска ПК
+     через Проводник и запускает его в родной программе Windows.
 
-4. РЕДАКТОР ЗАМЕТКИ, ШИФРОВАНИЕ, NLP-ДВИЖОК И СИНХРОНИЗАЦИЯ:
-   • \\править "имя заметки" — построчный редактор (замена, удаление и вставка строк).
-   • \\зашифровать / \\расшифровать "имя заметки" [пароль] — защита текста через XOR+Base64.
-   • \\разобрать текст — запускает Семантический NLP-движок для разбора живой речи.
-   • \\откат телефона — отменяет изменения, пришедшие с телефона по Wi-Fi, возвращая ПК-версию.
-   • \\проверить базу / \\лечить базу / \\пересобрать все / \\лечить "имя" [1-4] — Доктор.
+4. ЗАМЕТКИ, ШИФРОВАНИЕ И СЕМАНТИЧЕСКИЙ NLP-АНАЛИЗАТОР:
+   • \\написать "имя" "текст" / \\дописать "имя" "текст" — создание и дополнение заметок.
+     Строки вида "- [ ] пункт" превращаются в интерактивные чек-листы (переключаются через
+     \\чек "имя заметки" [номер строки]).
+   • \\править "имя" — построчный редактор заметки (команды внутри: e N текст — заменить
+     строку N, d N — удалить строку N, i N текст — вставить строку перед N, q — выход).
+   • \\связать "задача" с "заметка" — прикрепляет конспект к задаче для быстрого доступа.
+   • \\инбокс [текст] — мгновенно сохраняет мысль в папку 'заметки' с отметкой времени.
+   • \\зашифровать "имя" [пароль] / \\расшифровать "имя" [пароль] — шифрует текст заметки
+     алгоритмом XOR+Base64 (прочитать её можно только по паролю).
+   • \\разобрать текст / \\из буфера — запускает локальный NLP-движок, который анализирует
+     живую речь или скопированный текст, отсеивает отрицания, выделяет списки в чек-листы,
+     определяет даты/приоритеты и сам раскладывает задачи и заметки по подходящим папкам.
+
+5. ПЛАНИРОВАНИЕ, ФОКУС, СИНХРОНИЗАЦИЯ И ДОКТОР:
+   • \\туннель — режим максимальной концентрации (на экране остаётся только 1 главная задача).
+   • \\план на день / \\расписание [ЧЧ.ММ] — срочные дела с подсчётом часов и почасовой сеткой.
+   • \\календарь [месяц 1-12] — календарь месяца с подсветкой дедлайнов [ДД] и завалов !ДД!.
+   • \\матрица приоритетов / \\матрица — Матрица Эйзенхауэра и трекер привычек за 14 дней.
+   • \\спринт / \\итоги дня — мастер недельного планирования и вечерний дневник рефлексии.
+   • \\глобальный поиск [запрос] / \\телепорт "имя" — сквозной поиск и прыжок в нужную папку.
+   • \\фокус ["задача"] [минуты] — таймер обратного отсчёта с привязкой времени к задаче.
+   • \\синхронизировать / \\откат телефона — приём данных, присланных с телефона по Wi-Fi, и
+     мгновенный возврат компьютерной версии при необходимости.
+   • \\сохранить [1-10] / \\запустить [1-10] / \\дерево [слот] — 10 слотов ручных бэкапов.
+   • \\отменить — откат последнего действия (до 20 шагов).
+   • \\проверить базу / \\лечить базу / \\пересобрать все / \\лечить "имя" [1-4] — утилита
+     диагностики и реконструкции объектов из их хронологического журнала команд.
 """)
     else:
         print("""
-1. QUOTES, CALCULATOR & NAVIGATION:
-   • Wrap multi-word names and descriptions in double quotes: "my task", "text".
-   • Calculator: start input with '=', e.g.: = 45 * 3 + 120.
-   • Reading notes: type a note name for paginated view, in-text search (key f), and
-     jumping across linked notes formatted as [[note name]] (key w).
+1. CORE RULES & NAVIGATION:
+   • Quotes: Wrap any multi-word folder, task, or text in double quotes: "my task".
+   • Opening: Type a folder name to enter it. Type a note name for paginated reading
+     (keys: n — next page, p — prev page, f word — in-text search, w name — follow [[wiki-link]]).
+   • back — go up one level (exits program from Main menu).
+   • = [expression] — built-in math calculator (e.g., = (120 + 45) / 3).
 
-2. TUNNEL VISION, CALENDAR, MATRICES & PLANNING:
-   • \\zen — tunnel vision mode: hides all menus and displays only the single top-priority
-     task until you complete it or exit the mode.
-   • \\today / \\schedule [HH.MM] — urgent tasks with total hours and Time-blocking.
-   • \\calendar [month 1-12] — ASCII monthly grid highlighting due dates [DD] and overload !DD!.
-   • \\eisenhower — sorts all active tasks into the 4 quadrants of the Eisenhower Matrix.
-   • \\habits — 14-day visual consistency tracker for recurring tasks.
-   • \\sprint — weekly planning wizard (reviews past week + picks tasks for next week).
-   • \\review — evening reflection wizard saving a structured report into the 'diary' folder.
+2. CREATION, TEMPLATES & EDITING:
+   • \\create "name" — create a new folder.
+   • \\create task "name" [prio] [time date] [boost] "desc" — create a task. Date format:
+     HH.MM DD.MM.YY or DD.MM.YY. Overdue tasks gain +10 importance every 2 hours.
+   • \\create template "folder" "template" — save any existing folder as a reusable template.
+   • \\template "template" "new name" — deploy custom or built-in ('study', 'project') template.
+   • \\split "task" [parts] — split a large task into N chained subtasks (2 to 15).
+   • \\change importance / description / name "name" [value] — edit existing object properties.
+   • \\move "name" to "folder" / \\delete "name 1", "name 2" — move or delete objects.
+   • \\filter [condition] [action] — batch delete or move tasks ('overdue', 'importance < 5').
 
-3. DECOMPOSITION, TEMPLATES, CLIPBOARD & LOCAL PC FILES:
-   • \\split "task name" [parts] — splits a large task into a chained sequence of subtasks
-     connected by dependencies (\\requires).
-   • \\template [study / project] "name" — deploys a folder with starter notes and tasks.
-   • \\from clipboard — parses copied clipboard text into tasks or checklist items.
-   • \\file "task name" — attaches a local file from your PC (PDF, code, archive).
-   • \\open file "task name" — launches the attached file in its default OS application.
+3. TASK WORKFLOW & LOCAL PC FILES:
+   • \\process / \\complete / \\resolved "name" — start, pause, or archive a task.
+   • \\deadline "name" [time date] [boost] — set or postpone deadline (3+ postpones flagged).
+   • \\estimate "name" [min] / \\requires "A" from "B" / \\repeat "name" [days] — duration,
+     dependencies, and recurring intervals.
+   • \\file "task" / \\open file "task" — attach and launch local PC files via Windows Explorer.
 
-4. LINE EDITOR, ENCRYPTION, NLP ENGINE & WIFI SYNC:
-   • \\edit "note name" — interactive line-by-line editor (replace, delete, insert lines).
-   • \\encrypt / \\decrypt "note name" [password] — XOR+Base64 text encryption.
-   • \\parse text — launches the Semantic NLP Engine to parse natural human speech.
-   • \\revert mobile — undoes changes pushed from phone via Wi-Fi, restoring PC backup.
-   • \\health / \\repair / \\rebuild all / \\heal "name" [1-4] — Doctor utility.
+4. NOTES, ENCRYPTION & SEMANTIC NLP ENGINE:
+   • \\write / \\append / \\edit "name" — create, append, or line-edit notes (e N, d N, i N).
+   • \\check "note" [line] — toggle "- [ ]" checklist items.
+   • \\link "task" with "note" / \\inbox [text] — link notes to tasks or capture quick thoughts.
+   • \\encrypt / \\decrypt "note" [password] — XOR+Base64 encryption.
+   • \\parse text / \\from clipboard — run Semantic NLP Engine to parse speech/lists into
+     categorized tasks and notes using TF-IDF folder routing.
+
+5. PLANNING, SYNC & DOCTOR UTILITY:
+   • \\zen / \\today / \\schedule [HH.MM] — tunnel vision mode, daily plan & time-blocking.
+   • \\calendar [month] / \\eisenhower / \\habits — visual calendar, matrix & habit tracker.
+   • \\sprint / \\review / \\stats / \\archive / \\restore "name" — wizards, stats & archive.
+   • \\global search [query] / \\teleport "name" / \\focus ["task"] [min] — search & timer.
+   • \\sync / \\revert mobile — apply or undo Wi-Fi changes pushed from mobile client.
+   • \\save [1-10] / \\run [1-10] / \\tree [slot] / \\undo — backups and 20-step undo stack.
+   • \\health / \\repair / \\rebuild all / \\heal "name" [1-4] — database repair & replay.
 """)
-    print("="*80)
+    print("="*76)
 
 def translate_default_folders(node, to_lang):
     content = node.get("__content__", {})
@@ -1395,6 +1521,7 @@ def main():
             if raw_user_input == short_cmd or raw_user_input.startswith(short_cmd + " "):
                 user_input = raw_user_input.replace(short_cmd, full_cmd, 1); break
                 
+        user_input = resolve_numeric_shortcuts(user_input)
         user_input_lower = user_input.lower()
         
         if user_input_lower in ["\\выйти", "\\exit"]:
