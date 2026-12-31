@@ -392,19 +392,32 @@ def update_code_ota():
     subprocess.Popen([sys.executable, updater_path])
     sys.exit(0)
 
+def send_ping_to_pc(silent=False):
+    """Отправляет сигнал проверки связи на сервер ПК и обновляет динамический ключ."""
+    if not config.get("device_id") or not config.get("rolling_token"):
+        if not silent:
+            print("⚠️ Телефон ещё не привязан к ПК (используйте \\привязать).")
+        return False
+
+    url = f"http://{config['server_ip']}:{SYNC_PORT}/ping"
+    req = urllib.request.Request(url, headers=get_auth_headers(), method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            if resp.status == 200:
+                save_next_token(resp)
+                if not silent:
+                    print(f"📶 Связь с сервером ПК ({config['server_ip']}:{SYNC_PORT}) подтверждена! Ключ обновлён.")
+                return True
+    except Exception:
+        if not silent:
+            print(f"❌ Сервер ПК ({config['server_ip']}:{SYNC_PORT}) недоступен.")
+    return False
+
 def mobile_heartbeat_loop():
     """Раз в 3 минуты подаёт сигнал жизни серверу ПК, чтобы сбрасывать таймер 'ожидание N'."""
     while True:
         time.sleep(180)
-        if config.get("device_id") and config.get("rolling_token"):
-            url = f"http://{config['server_ip']}:{SYNC_PORT}/ping"
-            req = urllib.request.Request(url, headers=get_auth_headers(), method="GET")
-            try:
-                with urllib.request.urlopen(req, timeout=4) as resp:
-                    if resp.status == 200:
-                        save_next_token(resp)
-            except Exception:
-                pass
+        send_ping_to_pc(silent=True)
 
 
 def load_stats():
@@ -842,6 +855,7 @@ def print_help():
         print(f"  • {p}пуш — отправить базу, архив и статистику на ПК по Wi-Fi")
         print(f"  • {p}пулл — скачать свежую базу данных с ПК на телефон")
         print(f"  • {p}обновить код — скачать обновления скриптов с ПК навсегда")
+        print(f"  • {p}пинг — проверить связь с сервером ПК")
         print(f"  • {p}русский — переключить интерфейс на русский язык")
         print(f"  • {p}english — переключить интерфейс на английский язык")
         print(f"  • {p}выйти — завершить работу мобильного органайзера")
@@ -908,6 +922,7 @@ def print_help():
         print(f"  • {p}push — send mobile DB, archive & stats to PC over Wi-Fi")
         print(f"  • {p}pull — download latest DB from PC to phone")
         print(f"  • {p}update — permanently download and apply script updates from PC")
+        print(f"  • {p}ping — check connection to the PC server")
         print(f"  • {p}русский — switch interface to Russian")
         print(f"  • {p}english — switch interface to English")
         print(f"  • {p}exit — close mobile organizer")
@@ -983,6 +998,8 @@ def print_guide():
 • {p}обновить код — запускает внешний модуль updater.py, который скачивает свежие
     версии скриптов с ноутбука, перезаписывает файлы на диске навсегда и перезапускает
     мобильный органайзер.
+• {p}пинг — отправляет тестовый запрос на сервер ПК, подтверждает наличие связи,
+    обновляет одноразовый ключ доступа и сбрасывает счётчик пропусков в режиме ожидания.
 
 2. БАЗОВЫЕ ПРАВИЛА И НАВИГАЦИЯ:
 • Кавычки: Любое имя папки, задачи или текст, состоящие из 2 и более слов, ОБЯЗАТЕЛЬНО
@@ -1069,7 +1086,7 @@ def print_guide():
 • {p}лечить "имя" [1-4] — точечный ремонт конкретной задачи или ветки папок.
 """)
     else:
-                print(f"""
+        print(f"""
 1. MOBILE SETUP, WI-FI SYNC & UPDATES:
    • {p}prefix [char] — changes the command prefix symbol (e.g., {p}prefix .) for faster
      typing on mobile keyboards.
@@ -1081,6 +1098,8 @@ def print_guide():
    • {p}pull — downloads the latest database from your PC (old mobile DB goes to slot #10).
    • {p}update — launches external updater.py to permanently overwrite local scripts with
      fresh versions from your PC and restarts the app.
+   • {p}ping — sends a test signal to the PC server, verifies connection, rotates the
+     one-time access token, and resets the miss counter in standby wait mode.
 
 2. CORE RULES & NAVIGATION:
    • Quotes: Wrap any multi-word folder, task, or text in double quotes: "my task".
@@ -1456,6 +1475,7 @@ def main():
     stats = load_stats()
     archive = load_archive()
     aliases = load_aliases()
+    send_ping_to_pc(silent=False)
     threading.Thread(target=mobile_heartbeat_loop, daemon=True).start()
     
     if HAS_DOCTOR:
@@ -1556,6 +1576,9 @@ def main():
 
         elif user_input_lower in ["\\обновить код", "\\update"]:
             update_code_ota()
+
+        elif user_input_lower in ["\\пинг", "\\ping"]:
+            send_ping_to_pc(silent=False)
 
         elif user_input_lower in ["\\команды", "\\commands"]: print_help()
         elif user_input_lower in ["\\гайд", "\\guide"]: print_guide()

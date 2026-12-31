@@ -139,7 +139,7 @@ def verify_and_rotate_token(headers, client_ip):
     return True, new_token
 
 def send_windows_notification(title, message):
-    """Отправляет нативное всплывающее уведомление Windows без сторонних библиотек (через PowerShell)."""
+    """Отправляет всплывающее уведомление Windows без сворачивания активного окна консоли."""
     if os.name != "nt":
         print(f"\n🔔 [{title}]: {message}")
         return
@@ -155,7 +155,12 @@ def send_windows_notification(title, message):
     [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("MyOrganizer Angel").Show($toast)
     """
     try:
-        subprocess.Popen(["powershell", "-WindowStyle", "Hidden", "-Command", ps_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=0x08000000  # CREATE_NO_WINDOW: не перехватывает фокус и не сворачивает консоль
+        )
     except Exception:
         print(f"\n🔔 [{title}]: {message}")
 
