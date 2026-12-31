@@ -503,6 +503,7 @@ def edit_note_lines_interactive(note_name, note_item, data_tree):
                 print("❌ Неверный номер строки или формат.")
         else:
             print("❌ Неверный формат команды редактора.")
+            
 def show_ascii_calendar(data_tree, month_num=None):
     now = datetime.now()
     year = now.year

@@ -22,6 +22,63 @@ DISTRACTION_PROCESSES = {
 SYNC_PORT = 8765
 
 import secrets
+import ctypes
+
+# Флаги Windows API для предотвращения сна (как в YouTube)
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
+ES_DISPLAY_REQUIRED = 0x00000002
+
+WAIT_STATE = {
+    "active": False,
+    "max_misses": 0,
+    "current_misses": 0,
+    "last_contact": 0.0
+}
+
+def wait_mode_watchdog_loop():
+    """Следит за режимом 'ожидание N': каждые 5 минут проверяет активность устройств."""
+    CHECK_INTERVAL = 300  # 5 минут (300 секунд)
+    while True:
+        time.sleep(5)
+        if not WAIT_STATE["active"]:
+            continue
+
+        elapsed = time.time() - WAIT_STATE["last_contact"]
+        if elapsed >= CHECK_INTERVAL:
+            WAIT_STATE["current_misses"] += 1
+            WAIT_STATE["last_contact"] = time.time()
+            misses = WAIT_STATE["current_misses"]
+            max_m = WAIT_STATE["max_misses"]
+
+            write_angel_log(f"⏳ [ОЖИДАНИЕ] Ни одно устройство не вышло на связь за 5 мин. Пропуск {misses}/{max_m}.")
+
+            if misses >= max_m:
+                WAIT_STATE["active"] = False
+                set_windows_keep_awake(False)
+                write_angel_log(f"🛑 [ОЖИДАНИЕ ЗАВЕРШЕНО] Достигнут лимит пропусков ({max_m}/{max_m}). Блокировка сна Windows снята, выход из режима ожидания.")
+
+def set_windows_keep_awake(enable: bool):
+    """Блокирует или разрешает переход Windows в спящий режим и выключение экрана."""
+    if os.name != "nt":
+        return
+    try:
+        if enable:
+            ctypes.windll.kernel32.SetThreadExecutionState(
+                ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+            )
+        else:
+            ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS)
+    except Exception as e:
+        write_angel_log(f"⚠️ Не удалось изменить режим энергосбережения Windows: {e}")
+
+def register_device_activity(dev_name="Устройство"):
+    """Сбрасывает таймер 5 минут и счётчик пропусков при любом контакте с телефоном."""
+    if WAIT_STATE["active"]:
+        WAIT_STATE["last_contact"] = time.time()
+        if WAIT_STATE["current_misses"] > 0:
+            write_angel_log(f"📶 Связь с '{dev_name}' восстановлена! Счётчик пропусков сброшен (0/{WAIT_STATE['max_misses']}).")
+        WAIT_STATE["current_misses"] = 0
 
 ANGEL_LOG_FILE = os.path.join(APP_DIR, "angel.log")
 SECURITY_FILE = os.path.join(APP_DIR, "angel_security.json")
@@ -77,6 +134,8 @@ def verify_and_rotate_token(headers, client_ip):
     dev_info["token"] = new_token
     dev_info["last_seen"] = datetime.now().strftime("%H:%M:%S %d.%m.%Y")
     save_security(sec)
+    register_device_activity(dev_info.get("name", dev_id))
+    return True, new_token
     return True, new_token
 
 def send_windows_notification(title, message):
@@ -188,6 +247,15 @@ class MobileSyncHandler(BaseHTTPRequestHandler):
         if not ok and not is_bootstrap_update:
             return  # Тихо игнорируем неавторизованный запрос
 
+        if self.path == "/ping":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            if next_token:
+                self.send_header("X-Next-Token", next_token)
+            self.end_headers()
+            self.wfile.write(b"PONG")
+            return
+
         if self.path == "/pull":
             if os.path.exists(DB_FILE):
                 with open(DB_FILE, "rb") as f: payload = f.read()
@@ -284,17 +352,39 @@ def start_angel_and_sync():
     print("\n" + "👼" + "="*20 + " АНГЕЛ-ХРАНИТЕЛЬ И WI-FI СЕРВЕР " + "="*20)
     print(f"  • Адрес сервера: http://{local_ip}:{SYNC_PORT}")
     print(f"  • Лимит устройств: {len(sec['devices'])}/{sec['max_devices']} | Лог: {ANGEL_LOG_FILE}")
-    print("  • Команды управления: лимит [N] | пин | устройства | выход")
+    print("  • Команды управления: лимит [N] | пин | устройства | ожидание [N] | стоп ожидание | выход")
     print("="*74)
 
     threading.Thread(target=guardian_angel_loop, daemon=True).start()
+    threading.Thread(target=wait_mode_watchdog_loop, daemon=True).start()
     server = HTTPServer(("0.0.0.0", SYNC_PORT), MobileSyncHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     while True:
-        cmd = input("\n[Ангел] Введите команду (лимит N / пин / устройства / выход): ").strip().lower()
+        cmd = input("\n[Ангел] Введите команду (лимит N / пин / устройства / ожидание N / выход): ").strip().lower()
         if cmd in ["выход", "exit"]:
-            server.server_close(); break
+            set_windows_keep_awake(False)
+            server.server_close()
+            break
+        elif cmd.startswith("ожидание "):
+            parts = cmd.split()
+            if len(parts) == 2 and parts[1].isdigit() and int(parts[1]) >= 1:
+                n_val = int(parts[1])
+                WAIT_STATE["max_misses"] = n_val
+                WAIT_STATE["current_misses"] = 0
+                WAIT_STATE["last_contact"] = time.time()
+                WAIT_STATE["active"] = True
+                set_windows_keep_awake(True)
+                write_angel_log(f"🛡️ Режим ОЖИДАНИЯ включён (лимит пропусков: {n_val}, интервал: 5 мин). Экран и ПК не уснут.")
+            else:
+                print("❌ Формат: ожидание [число >= 1], например: ожидание 3")
+        elif cmd in ["стоп ожидание", "отмена ожидания"]:
+            if WAIT_STATE["active"]:
+                WAIT_STATE["active"] = False
+                set_windows_keep_awake(False)
+                write_angel_log("🔓 Режим ожидания вручную остановлен. Обычный режим сна Windows восстановлен.")
+            else:
+                print("ℹ️ Режим ожидания сейчас не активен.")
         elif cmd.startswith("лимит ") and cmd.split()[1].isdigit():
             sec = load_security(); sec["max_devices"] = int(cmd.split()[1]); save_security(sec)
             write_angel_log(f"⚙️ Установлен лимит устройств: {sec['max_devices']}")

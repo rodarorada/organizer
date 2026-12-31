@@ -12,6 +12,8 @@ import calendar
 import re
 import urllib.request
 import urllib.error
+import subprocess
+import threading
 from datetime import datetime, timedelta
 
 CURRENT_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -381,26 +383,29 @@ def pull_from_pc(current_data):
     return None
 
 def update_code_ota():
-    files_to_update = ["mobile_organizer.py", "repair_and_health.py", "context_engine.py"]
-    updated_any = False
-    print(f"🔄 Обновление кода с {config['server_ip']}:{SYNC_PORT}...")
-    for fname in files_to_update:
-        url = f"http://{config['server_ip']}:{SYNC_PORT}/code/{fname}"
-        target_path = os.path.join(CURRENT_SCRIPT_DIR, fname)
-        req = urllib.request.Request(url, headers=get_auth_headers(), method="GET")
-        try:
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                if resp.status == 200:
-                    save_next_token(resp)
-                    new_code = resp.read()
-                    if os.path.exists(target_path): shutil.copy2(target_path, target_path + ".bak")
-                    with open(target_path, "wb") as f: f.write(new_code)
-                    print(f"  ✅ Обновлён: {fname}")
-                    updated_any = True
-        except Exception:
-            print(f"  ⚠️ Ошибка обновления {fname}.")
-    if updated_any:
-        print("🚀 Перезапуск..."); time.sleep(1); os.execv(sys.executable, [sys.executable] + sys.argv)
+    """Запускает внешний updater.py и завершает текущий процесс, чтобы файлы перезаписались навсегда."""
+    updater_path = os.path.join(CURRENT_SCRIPT_DIR, "updater.py")
+    if not os.path.exists(updater_path):
+        print("❌ Файл updater.py не найден рядом с mobile_organizer.py!")
+        return
+    print("🚀 Запуск внешнего установщика обновлений (updater.py)...")
+    subprocess.Popen([sys.executable, updater_path])
+    sys.exit(0)
+
+def mobile_heartbeat_loop():
+    """Раз в 3 минуты подаёт сигнал жизни серверу ПК, чтобы сбрасывать таймер 'ожидание N'."""
+    while True:
+        time.sleep(180)
+        if config.get("device_id") and config.get("rolling_token"):
+            url = f"http://{config['server_ip']}:{SYNC_PORT}/ping"
+            req = urllib.request.Request(url, headers=get_auth_headers(), method="GET")
+            try:
+                with urllib.request.urlopen(req, timeout=4) as resp:
+                    if resp.status == 200:
+                        save_next_token(resp)
+            except Exception:
+                pass
+
 
 def load_stats():
     loaded = load_json_file(STATS_FILE, DEFAULT_STATS)
@@ -562,6 +567,7 @@ def edit_note_lines_interactive(note_name, note_item, data_tree):
                 log_object_command(note_item, f"edit_line:{cmd}"); save_data(data_tree)
             else: print("❌ Неверный номер строки.")
         else: print("❌ Неверный формат.")
+
 def show_ascii_calendar(data_tree, month_num=None):
     now = datetime.now()
     year = now.year
@@ -825,18 +831,20 @@ def print_help():
     print(t("help_title"))
     p = config.get("cmd_prefix", "\\")
     if config["lang"] == "ru":
-        print("  • [Имя папки / заметки] — открыть папку или прочитать заметку")
+        print("  • [Имя или номер] — открыть папку или прочитать заметку")
         print("  • обратно — вернуться на уровень назад (или выйти из Главного меню)")
         print("  • = [выражение] — встроенный калькулятор (пример: = 45 * 3 + 120)")
         print(f"  • {p}команды — этот список команд")
-        print(f"  • {p}гайд — подробная инструкция по каждой команде")
+        print(f"  • {p}гайд — подробная энциклопедия по каждой команде")
         print(f"  • {p}префикс [символ] — сменить символ команд (например: {p}префикс .)")
         print(f"  • {p}сервер [IP] — задать локальный IP-адрес ПК (напр. {p}сервер 192.168.1.45)")
         print(f"  • {p}привязать \"имя\" [PIN] — зарегистрировать телефон по коду от Ангела")
-        print(f"  • {p}пуш — отправить базу, архив и реальное время задач на ПК по Wi-Fi")
+        print(f"  • {p}пуш — отправить базу, архив и статистику на ПК по Wi-Fi")
         print(f"  • {p}пулл — скачать свежую базу данных с ПК на телефон")
-        print(f"  • {p}обновить код — скачать обновления скриптов с ПК и перезапустить")
-        print(f"  • {p}русский / {p}english / {p}выйти — смена языка и выход")
+        print(f"  • {p}обновить код — скачать обновления скриптов с ПК навсегда")
+        print(f"  • {p}русский — переключить интерфейс на русский язык")
+        print(f"  • {p}english — переключить интерфейс на английский язык")
+        print(f"  • {p}выйти — завершить работу мобильного органайзера")
         print(f"  • {p}создать \"имя\" — создать новую папку")
         print(f"  • {p}создать задачу \"имя\" [важность] [дата] [буст] \"описание\" — создать задачу")
         print(f"  • {p}создать шаблон \"папка\" \"шаблон\" — сохранить папку как шаблон")
@@ -845,92 +853,305 @@ def print_help():
         print(f"  • {p}удалить \"имя 1\", \"имя 2\" — удалить объекты через запятую")
         print(f"  • {p}перенести \"имя\" в \"папка\" — переместить объект в другую папку")
         print(f"  • {p}фильтр [условие] [действие] — массовое удаление или перенос задач")
-        print(f"  • {p}процесс / {p}завершить / {p}решено \"имя\" — управление статусом задачи")
+        print(f"  • {p}процесс \"имя\" — перевести задачу в активную работу")
+        print(f"  • {p}завершить \"имя\" — поставить выполнение задачи на паузу")
+        print(f"  • {p}решено \"имя\" — закрыть задачу и перенести в Архив")
         print(f"  • {p}дедлайн \"имя\" [время дата] [буст] — установить или перенести срок")
         print(f"  • {p}оценка \"имя\" [минут] — задать примерное время на выполнение")
         print(f"  • {p}требует \"Задача А\" от \"Задача Б\" — заблокировать А до решения Б")
         print(f"  • {p}повтор \"имя\" [дней] — сделать задачу регулярной")
-        print(f"  • {p}изменить важность / описание / название \"имя\" [значение] — редактура")
-        print(f"  • {p}написать / {p}дописать / {p}править \"имя\" — заметки и построчный редактор")
+        print(f"  • {p}изменить важность \"имя\" [число] — изменить приоритет задачи")
+        print(f"  • {p}изменить описание \"имя\" \"текст\" — изменить описание задачи")
+        print(f"  • {p}изменить название \"старое\" \"новое\" — переименовать объект")
+        print(f"  • {p}написать \"имя\" \"текст\" — создать текстовую заметку")
+        print(f"  • {p}дописать \"имя\" \"текст\" — добавить строку в конец заметки")
+        print(f"  • {p}править \"имя\" — запустить построчный редактор заметки")
         print(f"  • {p}чек \"имя заметки\" [номер строки] — переключить галочку [ ] / [x]")
         print(f"  • {p}связать \"задача\" с \"заметка\" — прикрепить конспект к задаче")
         print(f"  • {p}инбокс [текст] — быстро сохранить мысль в папку заметок")
-        print(f"  • {p}зашифровать / {p}расшифровать \"имя\" [пароль] — шифрование заметки")
+        print(f"  • {p}зашифровать \"имя заметки\" [пароль] — зашифровать текст заметки")
+        print(f"  • {p}расшифровать \"имя заметки\" [пароль] — снять пароль с заметки")
         print(f"  • {p}разобрать текст — запустить NLP-анализатор для разбора речи")
         print(f"  • {p}туннель — режим фокусировки (только 1 главная задача на экране)")
-        print(f"  • {p}план на день / {p}расписание [ЧЧ.ММ] — срочные дела и график дня")
-        print(f"  • {p}календарь [месяц] / {p}матрица приоритетов / {p}матрица — аналитика")
-        print(f"  • {p}спринт / {p}итоги дня / {p}статистика — планирование и графики")
-        print(f"  • {p}архив / {p}восстановить \"имя\" — просмотр и возврат решённых задач")
-        print(f"  • {p}глобальный поиск [запрос] / {p}телепорт \"имя\" — поиск и переход")
-        print(f"  • {p}фокус [\"задача\"] [минуты] — таймер концентрации")
-        print(f"  • {p}алиас [сокращение] \"[команда]\" / {p}отменить — макросы и откат")
-        print(f"  • {p}сохранить [1-10] / {p}запустить [1-10] / {p}дерево [слот] — бэкапы")
-        print(f"  • {p}проверить базу / {p}лечить базу / {p}пересобрать все — Доктор")
+        print(f"  • {p}план на день — список срочных задач с подсчётом часов")
+        print(f"  • {p}расписание [ЧЧ.ММ] — автоматический почасовой график (Time-blocking)")
+        print(f"  • {p}календарь [месяц 1-12] — визуальная сетка дедлайнов на месяц")
+        print(f"  • {p}матрица приоритетов — раскладка дел по Матрице Эйзенхауэра")
+        print(f"  • {p}матрица — трекер регулярности привычек за последние 14 дней")
+        print(f"  • {p}спринт — мастер недельного планирования")
+        print(f"  • {p}итоги дня — мастер вечерней рефлексии с записью в дневник")
+        print(f"  • {p}статистика — подробная аналитика, графики и детектор висяков")
+        print(f"  • {p}архив — просмотр списка всех решённых задач")
+        print(f"  • {p}восстановить \"имя\" — вернуть задачу из архива в текущую папку")
+        print(f"  • {p}задачи [папка] — сводный список всех задач в папке или во всей базе")
+        print(f"  • {p}глобальный поиск [запрос] — поиск по всем папкам и текстам")
+        print(f"  • {p}телепорт \"имя\" — мгновенный переход в папку с найденным объектом")
+        print(f"  • {p}фокус [\"задача\"] [минуты] — запустить таймер концентрации")
+        print(f"  • {p}алиас [сокращение] \"[команда]\" — создать быстрый псевдоним")
+        print(f"  • {p}отменить — отменить последнее изменение базы данных")
+        print(f"  • {p}сохранить [1-10] — сохранить базу в резервный слот")
+        print(f"  • {p}запустить [1-10] — загрузить базу из резервного слота")
+        print(f"  • {p}дерево [слот] — показать полную иерархию папок и задач")
+        print(f"  • {p}проверить базу — диагностика ошибок в базе данных")
+        print(f"  • {p}лечить базу — автоматическое исправление найденных ошибок")
+        print(f"  • {p}пересобрать все — реконструировать все объекты из истории команд")
+        print(f"  • {p}лечить \"имя\" [1-4] — точечное лечение конкретного объекта")
     else:
-        print(f"  • [Folder / Note] — open | back — go up | = [math] — calculator")
-        print(f"  • {p}commands | {p}guide | {p}prefix [char] — help & prefix setup")
-        print(f"  • {p}server [IP] | {p}pair \"name\" [PIN] — connect to PC server")
-        print(f"  • {p}push | {p}pull | {p}update — Wi-Fi sync & OTA code update")
-        print(f"  • {p}create \"name\" | {p}create task \"name\" [prio] [date] [boost] \"desc\"")
-        print(f"  • {p}create template \"folder\" \"tpl\" | {p}template \"tpl\" \"name\"")
-        print(f"  • {p}split \"task\" [parts] | {p}delete \"n1\", \"n2\" | {p}move \"n\" to \"f\"")
-        print(f"  • {p}process / {p}complete / {p}resolved \"name\" | {p}deadline \"name\" [date]")
-        print(f"  • {p}estimate \"name\" [min] | {p}requires \"A\" from \"B\" | {p}repeat \"name\" [d]")
-        print(f"  • {p}write / {p}append / {p}edit \"name\" | {p}check \"note\" [line]")
-        print(f"  • {p}encrypt / {p}decrypt \"note\" [pass] | {p}parse text — NLP parser")
-        print(f"  • {p}zen | {p}today | {p}schedule [HH.MM] | {p}calendar | {p}eisenhower | {p}habits")
-        print(f"  • {p}sprint | {p}review | {p}stats | {p}archive | {p}restore \"name\"")
-        print(f"  • {p}global search [q] | {p}teleport \"name\" | {p}focus [\"task\"] [min]")
-        print(f"  • {p}save [1-10] | {p}run [1-10] | {p}tree [slot] | {p}undo | {p}health | {p}repair")
+        print("  • [Name or Number] — open folder or read note")
+        print("  • back — go back one level (or exit from Main menu)")
+        print("  • = [expression] — built-in calculator (e.g., = 45 * 3 + 120)")
+        print(f"  • {p}commands — show this command list")
+        print(f"  • {p}guide — detailed encyclopedia for every command")
+        print(f"  • {p}prefix [char] — change command prefix symbol (e.g., {p}prefix .)")
+        print(f"  • {p}server [IP] — set PC local IP address (e.g., {p}server 192.168.1.45)")
+        print(f"  • {p}pair \"name\" [PIN] — pair phone using PIN from PC Guardian Angel")
+        print(f"  • {p}push — send mobile DB, archive & stats to PC over Wi-Fi")
+        print(f"  • {p}pull — download latest DB from PC to phone")
+        print(f"  • {p}update — permanently download and apply script updates from PC")
+        print(f"  • {p}русский — switch interface to Russian")
+        print(f"  • {p}english — switch interface to English")
+        print(f"  • {p}exit — close mobile organizer")
+        print(f"  • {p}create \"name\" — create a new folder")
+        print(f"  • {p}create task \"name\" [prio] [date] [boost] \"desc\" — create a task")
+        print(f"  • {p}create template \"folder\" \"template\" — save folder as template")
+        print(f"  • {p}template \"template\" \"new name\" — deploy template ('study', 'project')")
+        print(f"  • {p}split \"task\" [parts] — split task into chained subtasks")
+        print(f"  • {p}delete \"name 1\", \"name 2\" — delete comma-separated items")
+        print(f"  • {p}move \"name\" to \"folder\" — move object to another folder")
+        print(f"  • {p}filter [condition] [action] — batch delete or move tasks")
+        print(f"  • {p}process \"name\" — set task status to in progress")
+        print(f"  • {p}complete \"name\" — pause task execution")
+        print(f"  • {p}resolved \"name\" — close task and move to Archive")
+        print(f"  • {p}deadline \"name\" [time date] [boost] — set or update deadline")
+        print(f"  • {p}estimate \"name\" [minutes] — set estimated duration")
+        print(f"  • {p}requires \"Task A\" from \"Task B\" — block A until B is resolved")
+        print(f"  • {p}repeat \"name\" [days] — set recurring interval")
+        print(f"  • {p}change importance \"name\" [number] — update task priority")
+        print(f"  • {p}change description \"name\" \"text\" — update task description")
+        print(f"  • {p}change name \"old\" \"new\" — rename object")
+        print(f"  • {p}write \"name\" \"text\" — create a text note")
+        print(f"  • {p}append \"name\" \"text\" — append line to note")
+        print(f"  • {p}edit \"name\" — launch line-by-line note editor")
+        print(f"  • {p}check \"note\" [line] — toggle checkbox [ ] / [x]")
+        print(f"  • {p}link \"task\" with \"note\" — attach note to task")
+        print(f"  • {p}inbox [text] — quick save thought to notes folder")
+        print(f"  • {p}encrypt \"note\" [password] — encrypt note text")
+        print(f"  • {p}decrypt \"note\" [password] — decrypt note text")
+        print(f"  • {p}parse text — run NLP engine to parse speech")
+        print(f"  • {p}zen — tunnel vision mode (single top-priority task)")
+        print(f"  • {p}today — urgent tasks list with time calculation")
+        print(f"  • {p}schedule [HH.MM] — automatic time-blocking schedule")
+        print(f"  • {p}calendar [month 1-12] — visual monthly deadline grid")
+        print(f"  • {p}eisenhower — Eisenhower priority matrix")
+        print(f"  • {p}habits — 14-day habit regularity tracker")
+        print(f"  • {p}sprint — weekly planning wizard")
+        print(f"  • {p}review — evening reflection wizard to diary")
+        print(f"  • {p}stats — detailed analytics, charts & chronic tasks")
+        print(f"  • {p}archive — view all resolved tasks")
+        print(f"  • {p}restore \"name\" — restore task from archive to current folder")
+        print(f"  • {p}tasks [folder] — summary task list for folder or entire DB")
+        print(f"  • {p}global search [query] — search across all folders and texts")
+        print(f"  • {p}teleport \"name\" — instant jump to object's folder")
+        print(f"  • {p}focus [\"task\"] [minutes] — start concentration timer")
+        print(f"  • {p}alias [short] \"[command]\" — create command shortcut")
+        print(f"  • {p}undo — revert last database change")
+        print(f"  • {p}save [1-10] — save DB to backup slot")
+        print(f"  • {p}run [1-10] — load DB from backup slot")
+        print(f"  • {p}tree [slot] — display full hierarchy of folders and tasks")
+        print(f"  • {p}health — run database diagnostics")
+        print(f"  • {p}repair — auto-fix found database issues")
+        print(f"  • {p}rebuild all — reconstruct all objects from command history")
+        print(f"  • {p}heal \"name\" [1-4] — targeted repair of specific object")
 
 def print_guide():
     p = config.get("cmd_prefix", "\\")
-    print("\n" + "📘" + "="*15 + " МОБИЛЬНАЯ ЭНЦИКЛОПЕДИЯ КОМАНД " + "="*15)
+    print("\n" + "📘" + "="*15 + " ПОДРОБНАЯ МОБИЛЬНАЯ ЭНЦИКЛОПЕДИЯ " + "="*15)
     if config["lang"] == "ru":
         print(f"""
-1. СИНХРОНИЗАЦИЯ С ПК ПО WI-FI И БЕЗОПАСНОСТЬ:
-   • {p}префикс . — меняет символ команд на точку (чтобы не переключать раскладку).
-   • {p}сервер 192.168.1.X — сохраняет локальный IP ноутбука (указан в окне Ангела на ПК).
-   • {p}привязать "Телефон" 0000 — регистрирует устройство по одноразовому PIN-коду от ПК.
-     При каждом обмене данными телефон получает новый одноразовый ключ (Rolling Token).
-   • {p}пуш — отправляет мобильную базу, архив и точное время решения задач на ноутбук.
-   • {p}пулл — скачивает актуальную базу с ноутбука (старая копия идёт в слот #10).
-   • {p}обновить код — скачивает свежие версии скриптов с ноутбука и перезапускает программу.
+1. НАСТРОЙКА ТЕЛЕФОНА, СИНХРОНИЗАЦИЯ ПО WI-FI И ОБНОВЛЕНИЯ:
+• {p}префикс [символ] — меняет символ запуска команд (например: {p}префикс .), чтобы на
+    экранной клавиатуре не приходилось постоянно переключаться на спецсимволы.
+• {p}сервер [IP] — сохраняет локальный Wi-Fi IP-адрес вашего ноутбука (указан в окне
+    Ангела-хранителя на ПК, например: {p}сервер 192.168.1.45).
+• {p}привязать "Имя" [PIN] — регистрирует телефон на сервере ПК по одноразовому
+    PIN-коду (получается командой 'пин' в окне Ангела). При каждом обмене данными
+    телефон получает новый одноразовый ключ безопасности (Rolling Token).
+• {p}пуш — отправляет мобильную базу, архив и статистику на ноутбук в песочницу.
+    Чтобы применить их на ПК, введите там команду \\синхронизировать.
+• {p}пулл — скачивает свежую базу данных с ноутбука на телефон (старая мобильная
+    версия автоматически сохраняется в резервный слот #10).
+• {p}обновить код — запускает внешний модуль updater.py, который скачивает свежие
+    версии скриптов с ноутбука, перезаписывает файлы на диске навсегда и перезапускает
+    мобильный органайзер.
 
-2. СОЗДАНИЕ, ЗАДАЧИ И ПЛАНИРОВАНИЕ:
-   • Кавычки: многословные имена берите в кавычки "моя задача". Калькулятор: = 45 * 2.
-   • {p}создать "папка" / {p}создать задачу "имя" [важность] [дата] [буст] "описание".
-   • {p}процесс / {p}завершить / {p}решено "имя" — перевод в работу, пауза или закрытие в архив.
-   • {p}дедлайн "имя" [время дата] [буст] / {p}оценка "имя" [мин] / {p}повтор "имя" [дней].
-   • {p}разбить "задача" [частей] — делит задачу на цепочку последовательных подзадач.
-   • {p}туннель — скрывает меню и оставляет только 1 самую важную задачу.
-   • {p}план на день / {p}расписание [ЧЧ.ММ] / {p}календарь / {p}матрица приоритетов.
+2. БАЗОВЫЕ ПРАВИЛА И НАВИГАЦИЯ:
+• Кавычки: Любое имя папки, задачи или текст, состоящие из 2 и более слов, ОБЯЗАТЕЛЬНО
+    берите в двойные кавычки: "моя задача", "важные дела".
+• Открытие по имени или номеру: Введите имя или порядковый номер, [2]... папки, чтобы
+    войти в неё, или заметки — чтобы открыть построчное чтение (клавиши внутри:
+    n — след. стр., p — пред. стр., f слово — поиск в тексте, w имя — [[wiki-ссылка]]).
+• обратно — шаг назад на уровень выше (из Главного меню завершает работу программы).
+• = [выражение] — встроенный калькулятор (пример: = (120 + 45) / 3).
 
-3. ЗАМЕТКИ, ШИФРОВАНИЕ И NLP-РАЗБОР ТЕКСТА:
-   • {p}написать "имя" "текст" / {p}дописать "имя" "- [ ] пункт" / {p}чек "имя" [строка].
-   • {p}править "имя" — построчный редактор (e N текст, d N, i N текст, q).
-   • {p}зашифровать / {p}расшифровать "имя" [пароль] — защита текста через XOR+Base64.
-   • {p}разобрать текст — превращает вставленный абзац речи или список в задачи и заметки.
-   • {p}проверить базу / {p}лечить базу / {p}пересобрать все — диагностика и восстановление.
+3. СОЗДАНИЕ, ШАБЛОНЫ И РЕДАКТИРОВАНИЕ ОБЪЕКТОВ:
+• {p}создать "имя" — создаёт пустую папку в текущем разделе.
+• {p}создать задачу "имя" [важность] [время дата] [буст] "описание":
+    - [важность]: целое число (например, 10). Чем выше число, тем выше задача в списке.
+    - [время дата]: срок сдачи (формат: 19.00 29.12.26 или просто 29.12.26 — тогда время
+    автоматически ставится на 23.59). Можно пропустить.
+    - [буст]: число, на которое растёт важность каждые 10% прошедшего до дедлайна времени.
+    При просрочке система начисляет штраф +10 к важности каждые 2 часа.
+• {p}создать шаблон "имя папки" "имя шаблона" — запоминает всю структуру указанной папки
+    (вложенные папки, задачи и заметки) как многоразовый шаблон.
+• {p}шаблон "имя шаблона" "новое имя" — разворачивает сохранённый шаблон (также доступны
+    два встроенных шаблона: "учёба" и "проект").
+• {p}разбить "имя задачи" [частей] — делит крупную задачу на N этапов (от 2 до 15) и
+    автоматически связывает их цепочкой зависимостей друг за другом.
+• {p}изменить важность "имя" [число] — изменяет базовый приоритет задачи.
+• {p}изменить описание "имя" "текст" — обновляет текст описания задачи.
+• {p}изменить название "старое" "новое" — переименовывает папку, задачу или заметку.
+• {p}перенести "имя" в "папка" — перемещает задачу или заметку в любую папку дерева.
+• {p}удалить "имя 1", "имя 2" — удаляет объекты (можно указывать номера через запятую;
+    нельзя удалить задачу со статусом 'в процессе').
+• {p}фильтр [условие] [действие] — массовая обработка задач в текущей папке. Условия:
+    'просрочено', 'важность < 5', 'важность > 10'. Действия: 'удалить' или 'в "папка"'.
+4. ЖИЗНЕННЫЙ ЦИКЛ ЗАДАЧ:
+• {p}процесс "имя" — переводит задачу в активную работу и поднимает её в самый верх списка.
+• {p}завершить "имя" — ставит задачу на паузу и записывает затраченное время в статистику.
+• {p}решено "имя" — закрывает задачу и переносит её в {p}архив (откуда её можно вернуть
+    командой {p}восстановить "имя").
+• {p}дедлайн "имя" [время дата] [буст] — ставит или переносит срок (3+ переноса фиксируются
+    в статистике как 'хронический висяк').
+• {p}оценка "имя" [минут] — задаёт ожидаемое время на задачу (используется в расписании).
+• {p}требует "Задача А" от "Задача Б" — запрещает брать Задачу А в работу, пока не решена Б.
+• {p}повтор "имя" [дней] — делает задачу регулярной: после нажатия {p}решено она
+    пересоздаётся со сдвигом дедлайна на указанное число дней и отмечается в {p}матрица.
+
+5. ЗАМЕТКИ, ШИФРОВАНИЕ И СЕМАНТИЧЕСКИЙ NLP-АНАЛИЗАТОР:
+• {p}написать "имя" "текст" — создаёт новую текстовую заметку в текущей папке.
+• {p}дописать "имя" "текст" — добавляет новую строку в конец заметки. Строки вида
+    "- [ ] пункт" превращаются в интерактивные чек-листы.
+• {p}править "имя" — построчный редактор заметки (команды внутри: e N текст — заменить
+    строку N, d N — удалить строку N, i N текст — вставить строку перед N, q — выход).
+• {p}чек "имя заметки" [номер строки] — переключает галочку [ ] / [x] в чек-листе.
+• {p}связать "задача" с "заметка" — прикрепляет конспект к задаче для быстрого доступа.
+• {p}инбокс [текст] — мгновенно сохраняет мысль в папку 'заметки' с отметкой времени.
+• {p}зашифровать "имя" [пароль] — шифрует текст заметки алгоритмом XOR+Base64.
+• {p}расшифровать "имя" [пароль] — снимает пароль и расшифровывает заметку.
+• {p}разобрать текст — запускает локальный NLP-движок, который анализирует живую речь
+    или список, отсеивает отрицания, выделяет даты/приоритеты и сам раскладывает задачи
+    и заметки по подходящим папкам.
+
+6. ПЛАНИРОВАНИЕ, АНАЛИТИКА И ДОКТОР:
+• {p}туннель — режим максимальной концентрации (на экране остаётся только 1 главная задача).
+• {p}план на день — список срочных задач (в процессе + ближайшие 48ч) с подсчётом часов.
+• {p}расписание [ЧЧ.ММ] — автоматический почасовой график (Time-blocking) с перерывами.
+• {p}календарь [месяц 1-12] — календарь месяца с подсветкой дедлайнов [ДД] и завалов !ДД!.
+• {p}матрица приоритетов — автоматическая раскладка всех дел по Матрице Эйзенхауэра.
+• {p}матрица — визуальный трекер регулярности привычек за последние 14 дней.
+• {p}спринт — мастер недельного планирования с повышением приоритета Топ-5 задач.
+• {p}итоги дня — мастер вечерней рефлексии с автоматической записью в папку 'дневник'.
+• {p}статистика — подробная аналитика, графики активности и детектор хронических висяков.
+• {p}архив — просмотр всех закрытых задач с датой выполнения.
+• {p}восстановить "имя" — возврат закрытой задачи из архива в текущую папку.
+• {p}задачи [папка] — сводный список всех задач внутри указанной папки или всей базы.
+• {p}глобальный поиск [запрос] — сквозной поиск по всем папкам, задачам и текстам заметок.
+• {p}телепорт "имя" — мгновенный переход в папку, где лежит найденный объект.
+• {p}фокус ["задача"] [минуты] — таймер обратного отсчёта с привязкой времени к задаче.
+• {p}алиас [сокращение] "[команда]" — создание собственного быстрого сокращения команды.
+• {p}отменить — откат последнего действия в базе данных (до 20 шагов назад).
+• {p}сохранить [1-10] — сохранение текущей базы в один из 10 резервных слотов.
+• {p}запустить [1-10] — загрузка базы из резервного слота (текущая уходит в этот же слот).
+• {p}дерево [слот] — вывод полной иерархии папок, заметок и задач.
+• {p}проверить базу — диагностика ошибок, битых ссылок и дат в базе данных.
+• {p}лечить базу — автоматическое исправление найденных проблем.
+• {p}пересобрать все — реконструкция всех объектов из их хронологического журнала команд.
+• {p}лечить "имя" [1-4] — точечный ремонт конкретной задачи или ветки папок.
 """)
     else:
-        print(f"""
-1. WIFI SYNC & SECURITY:
-   • {p}prefix . — changes command prefix to a dot for faster mobile typing.
-   • {p}server 192.168.1.X — saves PC local IP (shown in Angel window on PC).
-   • {p}pair "Phone" 0000 — registers device using one-time PIN from PC server.
-   • {p}push / {p}pull / {p}update — push mobile changes, pull PC DB, or OTA update code.
+                print(f"""
+1. MOBILE SETUP, WI-FI SYNC & UPDATES:
+   • {p}prefix [char] — changes the command prefix symbol (e.g., {p}prefix .) for faster
+     typing on mobile keyboards.
+   • {p}server [IP] — saves your PC's local Wi-Fi IP address (shown in the Guardian Angel
+     window on PC, e.g., {p}server 192.168.1.45).
+   • {p}pair "Name" [PIN] — registers this phone on the PC server using a one-time PIN
+     (generated via 'пин' in Angel). Every request rotates a one-time Rolling Token.
+   • {p}push — sends mobile database, archive, and stats to the PC sandbox over Wi-Fi.
+   • {p}pull — downloads the latest database from your PC (old mobile DB goes to slot #10).
+   • {p}update — launches external updater.py to permanently overwrite local scripts with
+     fresh versions from your PC and restarts the app.
 
-2. TASKS, NOTES & TOOLS:
-   • Quotes: wrap multi-word names in "quotes". Calculator: = 45 * 2.
-   • {p}create "folder" / {p}create task "name" [prio] [date] [boost] "desc".
-   • {p}process / {p}complete / {p}resolved "name" / {p}split "task" [parts].
-   • {p}write / {p}append / {p}edit "name" / {p}encrypt / {p}decrypt "name" [pass].
-   • {p}parse text — run Semantic NLP Engine to parse speech into tasks and notes.
-   • {p}zen / {p}today / {p}schedule / {p}calendar / {p}eisenhower / {p}habits / {p}stats.
+2. CORE RULES & NAVIGATION:
+   • Quotes: Wrap any multi-word folder, task, or text in double quotes: "my task".
+   • Opening: Type a folder/note name or its index number, [2]... to open it. Inside notes:
+     n — next page, p — prev page, f word — in-text search, w name — follow [[wiki-link]].
+   • back — go up one level (exits program from Main menu).
+   • = [expression] — built-in math calculator (e.g., = (120 + 45) / 3).
+
+3. CREATION, TEMPLATES & EDITING:
+   • {p}create "name" — create a new empty folder.
+   • {p}create task "name" [prio] [time date] [boost] "desc" — create a task. Date format:
+     HH.MM DD.MM.YY or DD.MM.YY (defaults to 23.59). Overdue tasks gain +10 every 2 hours.
+   • {p}create template "folder" "template" — save any folder structure as a reusable template.
+   • {p}template "template" "new name" — deploy custom or built-in ('study', 'project') template.
+   • {p}split "task" [parts] — split a large task into N chained subtasks (2 to 15).
+   • {p}change importance "name" [number] — update task base priority.
+   • {p}change description "name" "text" — update task description.
+   • {p}change name "old" "new" — rename folder, task, or note.
+   • {p}move "name" to "folder" — move object to another folder in the tree.
+   • {p}delete "name 1", "name 2" — delete objects by name or index (cannot delete in-progress).
+   • {p}filter [condition] [action] — batch delete or move tasks ('overdue', 'importance < 5').
+
+4. TASK WORKFLOW:
+   • {p}process "name" — set task status to in progress and pin it to the top.
+   • {p}complete "name" — pause task and record active duration in stats.
+   • {p}resolved "name" — close task and move it to {p}archive.
+   • {p}deadline "name" [time date] [boost] — set or postpone deadline (3+ postpones flagged).
+   • {p}estimate "name" [minutes] — set expected duration for scheduling.
+   • {p}requires "Task A" from "Task B" — block Task A until Task B is resolved.
+   • {p}repeat "name" [days] — make task recurring upon resolution and log to {p}habits.
+
+5. NOTES, ENCRYPTION & SEMANTIC NLP ENGINE:
+   • {p}write "name" "text" — create a new text note.
+   • {p}append "name" "text" — append line to note ('- [ ] item' becomes a checklist).
+   • {p}edit "name" — line-by-line note editor (e N text, d N, i N text, q).
+   • {p}check "note" [line] — toggle "- [ ]" / "- [x]" checklist items.
+   • {p}link "task" with "note" — attach a note to a task.
+   • {p}inbox [text] — quick save thought to notes folder with timestamp.
+   • {p}encrypt "note" [password] — encrypt note text using XOR+Base64.
+   • {p}decrypt "note" [password] — decrypt note text.
+   • {p}parse text — run local NLP Engine to parse speech/lists into categorized items.
+
+6. PLANNING, ANALYTICS & DOCTOR:
+   • {p}zen — tunnel vision mode (shows only 1 top-priority task).
+   • {p}today — smart plan for today (in-progress + next 48 hours) with hour totals.
+   • {p}schedule [HH.MM] — automatic time-blocking schedule with 10-min breaks.
+   • {p}calendar [month 1-12] — monthly calendar grid highlighting deadlines [DD] and !DD!.
+   • {p}eisenhower — automatic Eisenhower priority matrix.
+   • {p}habits — 14-day habit regularity matrix.
+   • {p}sprint — weekly planning wizard boosting Top-5 tasks.
+   • {p}review — evening reflection wizard saving to 'diary'.
+   • {p}stats — detailed analytics, activity charts, and chronic task detector.
+   • {p}archive — view all resolved tasks.
+   • {p}restore "name" — restore resolved task from archive to current folder.
+   • {p}tasks [folder] — summary task list for folder or entire database.
+   • {p}global search [query] — search across all folders, tasks, and notes.
+   • {p}teleport "name" — instant jump to object's folder.
+   • {p}focus ["task"] [minutes] — countdown focus timer linked to a task.
+   • {p}alias [short] "[command]" — create custom command shortcut.
+   • {p}undo — revert last database change (up to 20 steps).
+   • {p}save [1-10] — save database to backup slot.
+   • {p}run [1-10] — load database from backup slot.
+   • {p}tree [slot] — display full hierarchy tree.
+   • {p}health — run database integrity diagnostics.
+   • {p}repair — auto-fix found database issues.
+   • {p}rebuild all — reconstruct all objects from command history.
+   • {p}heal "name" [1-4] — targeted repair of specific task or folder branch.
 """)
-    print("="*62)
+    print("="*66)
+
+
 
 def translate_default_folders(node, to_lang):
     content = node.get("__content__", {})
@@ -1235,6 +1456,7 @@ def main():
     stats = load_stats()
     archive = load_archive()
     aliases = load_aliases()
+    threading.Thread(target=mobile_heartbeat_loop, daemon=True).start()
     
     if HAS_DOCTOR:
         if doctor.run_full_health_check(data, auto_fix=True):
